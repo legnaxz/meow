@@ -18,7 +18,8 @@ export class Orchestrator {
     this.engines = engines;
     this.emit = emit;
     this.skillsFor = skillsFor;
-    this.running = new Map(); // roleId → { handle, why }
+    this.running = new Map(); // 부서와 팀원 → { handle, why }. 팀원 번호는 부서마다 같을 수 있다.
+    this.frozen = new Set(); // 보관하는 중이라 새 일을 시작하지 않는 부서
     for (const dept of store.depts.values()) this.recover(dept);
   }
 
@@ -107,14 +108,14 @@ export class Orchestrator {
   /** 세션을 버리고 새로 시작한다. 하던 일이 있으면 새 세션에서 처음부터 다시 한다. */
   restartRole(dept, role) {
     role.sessionId = null;
-    const run = this.running.get(role.id);
+    const run = this.running.get(keyOf(dept, role.id));
     if (run) { run.why = 'requeue'; run.handle.stop(); }
     this.touch(dept);
   }
 
   cancel(dept, prompt) {
     if (!LIVE.has(prompt.status) || prompt.kind !== 'task') return;
-    const run = this.running.get(prompt.to);
+    const run = this.running.get(keyOf(dept, prompt.to));
     if (run && prompt.status === 'running') { run.why = 'cancel'; run.handle.stop(); return; }
     prompt.status = 'cancelled';
     prompt.endedAt = Date.now();
@@ -124,21 +125,23 @@ export class Orchestrator {
 
   interrupt(dept, why) {
     for (const role of dept.roles) {
-      const run = this.running.get(role.id);
+      const run = this.running.get(keyOf(dept, role.id));
       if (run) { run.why = why; run.handle.stop(); }
     }
   }
+
+  isRunning(dept, role) { return (role ? [role] : dept.roles).some((r) => this.running.has(keyOf(dept, r.id))); }
 
   stopAll() { for (const run of this.running.values()) { run.why = 'requeue'; run.handle.stop(); } }
 
   // ── 진행 ──────────────────────────────────────
 
   pump(dept) {
-    if (dept.paused || !this.store.depts.has(dept.id)) return this.touch(dept);
+    if (dept.paused || this.frozen.has(dept.id) || !this.store.depts.has(dept.id)) return this.touch(dept);
     this.settleBlocked(dept);
     const lead = master(dept);
     const tasks = dept.prompts.filter((p) => p.kind === 'task');
-    if (!this.running.has(lead.id)) {
+    if (!this.running.has(keyOf(dept, lead.id))) {
       const orders = dept.prompts.filter((p) => p.kind === 'order' && p.status === 'queued');
       const reports = tasks.filter((p) => !LIVE.has(p.status) && !p.reported);
       const busy = tasks.some((p) => LIVE.has(p.status));
@@ -152,8 +155,8 @@ export class Orchestrator {
       }
     }
     for (const task of tasks) {
-      if (task.status !== 'queued' || this.running.has(task.to)) continue;
-      const active = dept.roles.filter((r) => r.kind !== 'master' && this.running.has(r.id)).length;
+      if (task.status !== 'queued' || this.running.has(keyOf(dept, task.to))) continue;
+      const active = dept.roles.filter((r) => r.kind !== 'master' && this.running.has(keyOf(dept, r.id))).length;
       if (active >= dept.limits.parallel) break;
       if (task.after.every((id) => find(dept, id)?.status === 'done')) this.workerTurn(dept, task);
     }
@@ -254,7 +257,7 @@ export class Orchestrator {
     const company = this.store.company(dept.companyId);
     const cwd = dept.cwd || company.cwd;
     const slot = { handle: null, why: null };
-    this.running.set(role.id, slot);
+    this.running.set(keyOf(dept, role.id), slot);
     let result;
     for (let attempt = 0; attempt < 2; attempt++) {
       const version = dept.harness.version;
@@ -279,7 +282,7 @@ export class Orchestrator {
       // 이어 갈 세션이 지워졌으면 새 세션으로 한 번만 다시 시도한다.
       role.sessionId = null;
     }
-    this.running.delete(role.id);
+    this.running.delete(keyOf(dept, role.id));
     role.activity = '';
     role.turns = (role.turns || 0) + 1;
     if (result.stopped) {
@@ -312,6 +315,7 @@ export class Orchestrator {
   }
 }
 
+const keyOf = (dept, roleId) => `${dept.id}/${roleId}`;
 export const master = (dept) => dept.roles.find((r) => r.kind === 'master');
 const find = (dept, id) => dept.prompts.find((p) => p.id === id || (p.no && p.no === id));
 const nameOf = (dept, id) => dept.roles.find((r) => r.id === id)?.name || id;

@@ -1,10 +1,12 @@
-import { act, api, confirmBox, DEPT_STATUS, h, modal, rich, STATUS, time, toast } from './dom.js';
+import { openArchive, openArchives } from './archive.js';
+import { act, api, confirmBox, DEPT_STATUS, h, menu, modal, rich, STATUS, time, toast } from './dom.js';
 import { exploded } from './draw.js';
+import { fileTree } from './files.js';
 import { renderGraph } from './graph.js';
 import { openCompany, openWizard, roleControls, ruleEditor, skillPicker } from './wizard.js';
 
 const $ = (id) => document.getElementById(id);
-const ui = { company: localStorage.getItem('meow-company'), dept: localStorage.getItem('meow-dept'), panel: 'flow', selected: null, open: new Set(), draft: null, apply: 'next', role: null };
+const ui = { company: localStorage.getItem('meow-company'), dept: localStorage.getItem('meow-dept'), panel: 'flow', selected: null, open: new Set(), draft: null, apply: 'next', role: null, files: localStorage.getItem('meow-files') !== 'off' };
 let state = null;
 let dept = null;
 let view = null; // 현재 부서 화면의 고정 요소들
@@ -48,7 +50,7 @@ function reset() { ui.selected = null; ui.open.clear(); ui.draft = null; ui.role
 
 /** herdr에서 새로 연 탭을 발견하면 세팅 마법사를 띄운다. */
 function noticeNewTabs() {
-  const tabs = state.companies.flatMap((c) => c.newTabs.map((t) => ({ company: c.id, id: t.id })));
+  const tabs = state.companies.flatMap((c) => c.newTabs.filter((t) => !t.restored).map((t) => ({ company: c.id, id: t.id })));
   const ids = new Set(tabs.map((t) => t.id));
   if (knownTabs && state.herdr.connected) {
     const fresh = tabs.find((t) => !knownTabs.has(t.id));
@@ -72,9 +74,10 @@ function wizard(company, tab) {
 function drawRail() {
   $('rail').replaceChildren(
     h('div.brand', 'Meow'),
-    h('nav', state.companies.map((c) => h(`button.company${c.id === ui.company ? '.on' : ''}`, { 'aria-current': c.id === ui.company ? 'true' : null, onclick: () => pickCompany(c.id) },
-      h('b', c.name), h('small', c.depts.length ? `부서 ${c.depts.length}` : '부서 없음', c.depts.some((d) => d.status === 'running') && ' · 진행 중', c.depts.some((d) => d.status === 'waiting') && ' · 답 필요')))),
+    h('nav', state.companies.map((c) => h(`div.company${c.id === ui.company ? '.on' : ''}`, { oncontextmenu: (e) => companyMenu(e, c) }, h('button.pickco', { 'aria-current': c.id === ui.company ? 'true' : null, onclick: () => pickCompany(c.id) },
+      h('b', c.name), h('small', c.depts.length ? `부서 ${c.depts.length}` : '부서 없음', c.depts.some((d) => d.status === 'running') && ' · 진행 중', c.depts.some((d) => d.status === 'waiting') && ' · 답 필요')), h('button.more', { 'aria-label': `${c.name} 메뉴`, 'aria-haspopup': 'menu', onclick: (e) => companyMenu(e, c) }, '⋯')))),
     h('button.new', { onclick: () => openCompany({ herdr: state.herdr.connected, done: pickCompany }) }, '새 회사'),
+    state.archives.length > 0 && h('button.new.box', { onclick: () => openArchives({ state, done: goTo }) }, `보관함 ${state.archives.length}`) || '',
     h('div.foot',
       h('small', state.herdr.connected ? 'herdr 연결됨' : 'herdr 연결 안 됨'),
       state.engines.map((e) => h('small', { title: e.problem || e.version || '' }, `${e.label} ${e.ok ? '사용 가능' : e.problem ? '업데이트 필요' : '없음'}`)),
@@ -83,6 +86,24 @@ function drawRail() {
         onclick: () => { const root = document.documentElement; root.dataset.theme = root.dataset.theme === 'black' ? 'white' : 'black'; localStorage.setItem('meow-theme', root.dataset.theme); drawRail(); },
       }, document.documentElement.dataset.theme === 'black' ? '흰 바탕' : '검은 바탕')));
 }
+
+const goTo = (company, id) => { ui.company = company; ui.dept = id || null; reset(); refresh().catch((e) => toast(e.message)); };
+
+function companyMenu(event, c) {
+  menu(event, [
+    ['새 부서', () => { if (ui.company !== c.id) pickCompany(c.id); wizard(c); }],
+    ['이름 바꾸기', () => modal('이름 바꾸기', (close) => {
+      const name = h('input', { value: c.name, required: true, maxLength: 80, 'aria-label': '회사 이름' });
+      return h('form.body', { onsubmit: (e) => { e.preventDefault(); act(async () => { await api('POST', `/api/companies/${c.id}`, { name: name.value }); close(); await refresh(); })(); } }, name, h('div.actions', h('button.primary', '바꾸기')));
+    })],
+    c.cwd && ['폴더 경로 복사', act(async () => { await navigator.clipboard.writeText(c.cwd); toast('폴더 경로를 복사했습니다.'); })],
+    ['보관하기', () => openArchive(c, () => { reset(); refresh().catch((e) => toast(e.message)); })],
+    state.archives.length > 0 && ['보관함 열기', () => openArchives({ state, done: goTo })],
+    !c.linked && !c.depts.length && ['목록에서 지우기', () => removeCompany(c)],
+  ]);
+}
+
+const removeCompany = (c) => confirmBox('회사 지우기', `"${c.name}"을 목록에서 지웁니다. 폴더의 파일은 그대로 남습니다.`, '지우기', async () => { await api('DELETE', `/api/companies/${c.id}`); await refresh(); });
 
 function drawTabs() {
   const company = current();
@@ -105,11 +126,12 @@ function drawMain() {
       h('h1', company ? `${company.name}에 부서를 만드세요` : '회사를 만드세요'),
       h('p', company ? '부서 하나가 목표 하나를 맡습니다. 프롬프트 마스터가 팀을 지휘합니다.' : '회사 하나가 작업 폴더 하나를 맡습니다. herdr가 켜져 있으면 스페이스가 여기에 나타납니다.'),
       h('button.primary', { onclick: () => (company ? wizard(company) : openCompany({ herdr: state.herdr.connected, done: pickCompany })) }, company ? '새 부서' : '새 회사'),
-      company && !company.linked && h('button', { onclick: () => confirmBox('회사 지우기', `"${company.name}"을 목록에서 지웁니다. 폴더의 파일은 그대로 남습니다.`, '지우기', async () => { await api('DELETE', `/api/companies/${company.id}`); await refresh(); }) }, '이 회사 지우기')));
+      company && !company.linked && h('button', { onclick: () => removeCompany(company) }, '이 회사 지우기')));
     return;
   }
   if (view?.id !== dept.id) buildView(main);
   drawHead();
+  drawFiles();
   view.graph.replaceChildren(renderGraph(dept, { selected: ui.selected, onSelect: select }));
   drawPanel();
 }
@@ -128,11 +150,23 @@ function buildView(main) {
     toast(`하네스 v${r.version}: 이 탭의 모든 세션이 다음 턴부터 따릅니다.`);
   });
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
-  view = { id: dept.id, head: h('div.head'), say: h('div'), graph: h('div'), panelTabs: h('div.ptabs', { role: 'tablist' }), panel: h('div.pbody') };
-  main.replaceChildren(
+  view = { id: dept.id, head: h('div.head'), say: h('div'), graph: h('div'), panelTabs: h('div.ptabs', { role: 'tablist' }), panel: h('div.pbody'), files: h('div.side') };
+  main.replaceChildren(view.files,
     h('section.stage', view.head, view.say, view.graph,
       h('div.composer', input, h('div', h('button', { onclick: rule }, '이 탭 전체 규칙으로'), h('button.primary', { onclick: send }, '지시 보내기')))),
     h('section.panel', view.panelTabs, view.panel));
+}
+
+function drawFiles() {
+  const show = (on) => { ui.files = on; localStorage.setItem('meow-files', on ? 'on' : 'off'); drawFiles(); view.files.querySelector('button')?.focus(); };
+  $('main').classList.toggle('with-files', ui.files);
+  if (!ui.files) {
+    view.tree = null;
+    if (!view.files.querySelector('.files-tab')) view.files.replaceChildren(h('button.files-tab', { onclick: () => show(true), 'aria-label': '파일 탐색기 열기' }, '파일'));
+    return;
+  }
+  if (!view.tree) { view.tree = fileTree(dept.id, { onFile: openFile, onHide: () => show(false) }); view.files.replaceChildren(view.tree.root); }
+  view.tree.update(dept);
 }
 
 function drawHead() {
@@ -309,13 +343,13 @@ function output() {
   ];
 }
 
+async function openFile(file) {
+  const r = await api('GET', `/api/depts/${dept.id}/file?path=${encodeURIComponent(file)}`);
+  modal(file, () => h('div.body', r.binary ? h('p', `미리 볼 수 없는 파일입니다 (${r.size.toLocaleString()}바이트).`) : [r.cut && h('p.hint', '앞부분만 보여 줍니다.'), h('pre.source', r.text)]), { wide: true });
+}
+
 function fileButton(file, who) {
-  return h('button.file', {
-    onclick: act(async () => {
-      const r = await api('GET', `/api/depts/${dept.id}/file?path=${encodeURIComponent(file)}`);
-      modal(file, () => h('div.body', r.binary ? h('p', `미리 볼 수 없는 파일입니다 (${r.size.toLocaleString()}바이트).`) : [r.cut && h('p.hint', '앞부분만 보여 줍니다.'), h('pre.source', r.text)]), { wide: true });
-    }),
-  }, h('span', file), typeof who === 'string' && h('small', who));
+  return h('button.file', { onclick: act(() => openFile(file)) }, h('span', file), typeof who === 'string' && h('small', who));
 }
 
 // ── 시작 ───────────────────────────────────

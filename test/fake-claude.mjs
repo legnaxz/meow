@@ -16,6 +16,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const delay = Number(process.env.FAKE_DELAY || 10);
 
 if (input.includes('세션없음') && arg('--resume')) { console.error('No conversation found with session ID'); process.exit(1); }
+if (process.env.CLAUDE_CONFIG_DIR) {
+  const dir = `${process.env.CLAUDE_CONFIG_DIR}/projects/${process.cwd().replace(/[^a-zA-Z0-9]/g, '-')}`;
+  fs.mkdirSync(dir, { recursive: true });
+  fs.appendFileSync(`${dir}/${session}.jsonl`, `${JSON.stringify({ sessionId: session, input: input.slice(0, 80) })}\n`);
+}
 out({ type: 'system', subtype: 'init', session_id: session, model: 'fake', skills: [] });
 const say = (text) => out({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
 const tool = (name, input_) => out({ type: 'assistant', message: { content: [{ type: 'tool_use', name, input: input_ }] } });

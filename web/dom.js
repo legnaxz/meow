@@ -83,3 +83,35 @@ function inline(text) {
 export const time = (at) => (at ? new Date(at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false }) : '');
 export const STATUS = { queued: '대기', running: '진행 중', done: '완료', failed: '실패', cancelled: '취소' };
 export const DEPT_STATUS = { idle: '대기', running: '진행 중', waiting: '사장 답 필요', done: '완료', paused: '멈춤' };
+
+/** 오른쪽 클릭 메뉴. items는 [글자, 동작] 목록이고 빈 항목은 건너뛴다. */
+let closeMenu = null;
+export function menu(event, items) {
+  event.preventDefault();
+  event.stopPropagation();
+  closeMenu?.();
+  const back = document.activeElement;
+  const box = h('div.menu', { role: 'menu' }, items.filter(Boolean).map(([label, run]) => h('button', { role: 'menuitem', onclick: () => { close(); run(); } }, label)));
+  const close = () => { closeMenu = null; box.remove(); removeEventListener('pointerdown', outside, true); removeEventListener('blur', close); removeEventListener('resize', close); };
+  const outside = (e) => { if (!box.contains(e.target)) close(); };
+  box.addEventListener('contextmenu', (e) => e.preventDefault());
+  box.addEventListener('keydown', (e) => {
+    const all = [...box.children];
+    const at = all.indexOf(document.activeElement);
+    if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); close(); back?.focus(); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); all[(at + 1) % all.length].focus(); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); all[(at - 1 + all.length) % all.length].focus(); }
+  });
+  document.body.append(box);
+  // 키보드나 ⋯ 버튼으로 열면 누른 자리가 없으므로 그 항목 아래에 연다.
+  const from = event.currentTarget.getBoundingClientRect();
+  const x = event.type === 'contextmenu' && event.clientX ? event.clientX : from.left;
+  const y = event.type === 'contextmenu' && event.clientY ? event.clientY : from.bottom;
+  box.style.left = `${Math.max(8, Math.min(x, innerWidth - box.offsetWidth - 8))}px`;
+  box.style.top = `${Math.max(8, Math.min(y, innerHeight - box.offsetHeight - 8))}px`;
+  box.firstChild.focus();
+  addEventListener('pointerdown', outside, true);
+  addEventListener('blur', close);
+  addEventListener('resize', close);
+  closeMenu = close;
+}

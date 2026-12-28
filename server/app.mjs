@@ -3,6 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { Archives } from './archive.mjs';
 import { expandHome, loadConfig, loginPath } from './config.mjs';
 import { ENGINE_IDS, Engines } from './engines.mjs';
 import * as folders from './folders.mjs';
@@ -51,6 +52,11 @@ export async function startApp(overrides = {}) {
       .then(() => reported.delete(dept.id), (error) => console.error(`herdr 상황판: ${error.message}`));
   }
 
+  function relink(space, spaces) {
+    const same = store.companies.filter((c) => c.herdrId && !spaces.some((s) => s.id === c.herdrId) && c.name === space.label);
+    return same.find((c) => c.cwd === space.cwd) || (same.length === 1 ? same[0] : null); // 탭에서 cd를 했으면 폴더는 다를 수 있다
+  }
+
   let lastView = '';
   async function syncHerdr() {
     const was = herdr.connected;
@@ -61,7 +67,7 @@ export async function startApp(overrides = {}) {
     for (const space of spaces) {
       let company = store.companies.find((c) => c.herdrId === space.id)
         // herdr가 다시 켜지며 번호가 바뀐 스페이스는 이름과 폴더로 다시 잇는다.
-        || store.companies.find((c) => c.herdrId && !spaces.some((s) => s.id === c.herdrId) && c.name === space.label && c.cwd === space.cwd);
+        || relink(space, spaces);
       if (!company) {
         company = { id: newId('co'), createdAt: Date.now(), name: space.label, cwd: space.cwd, auto: true };
         store.companies.push(company);
@@ -85,6 +91,9 @@ export async function startApp(overrides = {}) {
     if (view !== lastView) { lastView = view; broadcast({ type: 'state' }); }
   }
 
+  const archives = new Archives({ stateDir: config.stateDir, store, herdr, orchestrator, engines, syncHerdr, openBoard });
+  const plainErrors = async (run) => { try { return await run(); } catch (error) { throw error instanceof HttpError ? error : bad(error.message); } };
+
   // ── 화면에 보내는 모양 ──────────────────────────────
 
   function stateView() {
@@ -93,13 +102,14 @@ export async function startApp(overrides = {}) {
       herdr: { connected: herdr.connected },
       engines: engines.list(),
       presets: { roles: ROLE_PRESETS, rules: RULE_PRESETS, perms: PERMS },
+      archives: archives.list(),
       companies: store.companies.map((c) => {
         const depts = store.deptsOf(c.id);
         const space = spaces.find((s) => s.id === c.herdrId);
         return {
           id: c.id, name: c.name, cwd: c.cwd, linked: Boolean(space),
           depts: depts.map((d) => ({ id: d.id, name: d.name, status: d.status, goal: d.goal })),
-          newTabs: (space?.tabs || []).filter((t) => !depts.some((d) => d.herdrTabId === t.id)).map((t) => ({ id: t.id, label: t.label })),
+          newTabs: (space?.tabs || []).filter((t) => !depts.some((d) => d.herdrTabId === t.id)).map((t) => ({ id: t.id, label: t.label, cwd: t.cwd, restored: archives.restoredTabs.has(t.id) })),
         };
       }),
     };
@@ -132,6 +142,25 @@ export async function startApp(overrides = {}) {
       return { id: (existing || company).id };
     },
 
+    'POST /api/companies/:id': async ({ id }, body) => {
+      const company = companyOf(id);
+      const name = text(body.name, '회사 이름', 80);
+      if (company.herdrId && herdr.connected) await herdr.renameWorkspace(company.herdrId, name);
+      company.name = name;
+      store.saveCompanies();
+      await syncHerdr();
+      broadcast({ type: 'state' });
+    },
+
+    'GET /api/companies/:id/archive': ({ id }) => plainErrors(() => archives.preview(companyOf(id))),
+    'POST /api/companies/:id/archive': ({ id }) => plainErrors(async () => { const r = await archives.archive(companyOf(id)); broadcast({ type: 'state' }); return r; }),
+    'GET /api/archives/:id': ({ id }) => plainErrors(() => archives.view(id)),
+    'DELETE /api/archives/:id': ({ id }) => plainErrors(() => { archives.remove(id); broadcast({ type: 'state' }); }),
+    'POST /api/archives/:id/restore': ({ id }, body) => plainErrors(async () => {
+      try { return await archives.restore(id, { tabs: Array.isArray(body.tabs) ? body.tabs.map(String) : undefined, target: body.target ? companyOf(body.target) : null }); }
+      finally { broadcast({ type: 'state' }); }
+    }),
+
     'DELETE /api/companies/:id': ({ id }) => {
       const company = companyOf(id);
       if (store.deptsOf(id).length) throw bad('부서가 남아 있는 회사는 지울 수 없습니다.');
@@ -146,7 +175,10 @@ export async function startApp(overrides = {}) {
       const name = text(body.name, '부서 이름', 80);
       const goal = text(body.goal, '목표', 8000);
       const roles = rolesFrom(body.roles);
-      const cwd = body.cwd ? folder(body.cwd, body.createFolder) : null;
+      // 이미 있던 탭을 세팅하면서 폴더를 따로 정하지 않았으면 그 탭이 있던 폴더를 쓴다.
+      const tabCwd = body.herdrTabId && herdr.workspaces().flatMap((s) => s.tabs).find((t) => t.id === String(body.herdrTabId))?.cwd;
+      let cwd = body.cwd ? folder(body.cwd, body.createFolder) : body.cwd === undefined && tabCwd ? folder(tabCwd) : null;
+      if (cwd === company.cwd) cwd = null;
       if (!cwd) folder(company.cwd);
       let tabId = null;
       let paneId = null;
@@ -174,7 +206,7 @@ export async function startApp(overrides = {}) {
 
     'GET /api/depts/:id': ({ id }) => {
       const dept = deptOf(id);
-      return { ...dept, cwd: cwdOf(dept), roles: dept.roles.map((r) => ({ ...r, busy: orchestrator.running.has(r.id) })) };
+      return { ...dept, cwd: cwdOf(dept), roles: dept.roles.map((r) => ({ ...r, busy: orchestrator.isRunning(dept, r) })) };
     },
 
     'DELETE /api/depts/:id': async ({ id }) => {
@@ -250,11 +282,22 @@ export async function startApp(overrides = {}) {
       return listSkills(cwd).map(({ key, name, description, sourceLabel, defaultOn }) => ({ key, name, description, sourceLabel, defaultOn }));
     },
 
+    'GET /api/depts/:id/files': ({ id }, _, query) => {
+      const { root, file: dir } = insideOf(cwdOf(deptOf(id)), query.get('path'));
+      if (!fs.statSync(dir).isDirectory()) throw bad('폴더가 아닙니다.');
+      const items = fs.readdirSync(dir, { withFileTypes: true })
+        .filter((d) => d.name !== '.git' && d.name !== '.DS_Store' && (query.has('hidden') || !d.name.startsWith('.')))
+        .map((d) => {
+          let folder = d.isDirectory();
+          if (d.isSymbolicLink()) try { folder = fs.statSync(path.join(dir, d.name)).isDirectory(); } catch {}
+          return { name: d.name.normalize('NFC'), path: path.relative(root, path.join(dir, d.name)), folder };
+        })
+        .sort((a, b) => b.folder - a.folder || a.name.localeCompare(b.name, 'ko', { numeric: true }));
+      return { entries: items.slice(0, 1000), cut: items.length > 1000 };
+    },
+
     'GET /api/depts/:id/file': ({ id }, _, query) => {
-      const root = fs.realpathSync(cwdOf(deptOf(id)));
-      let file;
-      try { file = fs.realpathSync(path.resolve(root, query.get('path') || '')); } catch { throw new HttpError(404, '파일이 없습니다.'); }
-      if (!file.startsWith(root + path.sep)) throw new HttpError(403, '작업 폴더 밖의 파일은 열 수 없습니다.');
+      const { file } = insideOf(cwdOf(deptOf(id)), query.get('path'));
       const stat = fs.statSync(file);
       if (!stat.isFile()) throw bad('파일이 아닙니다.');
       const bytes = Buffer.alloc(Math.min(stat.size, 400_000));
@@ -310,6 +353,7 @@ export async function startApp(overrides = {}) {
         const parts = url.pathname.split('/');
         for (const route of table) {
           const params = route.method === req.method && match(route.parts, parts);
+          if (params && req.method !== 'GET' && orchestrator.frozen.has(params.id)) return json(409, { error: '지금 보관하는 중인 부서입니다.' });
           if (params) return json(200, await route.run(params, req.method === 'GET' ? {} : await readBody(req), url.searchParams));
         }
         return json(404, { error: '없는 주소입니다.' });
@@ -360,6 +404,15 @@ function absolute(value) {
   const dir = expandHome(value);
   if (!path.isAbsolute(dir)) throw bad('폴더는 /나 ~로 시작하는 전체 경로로 적어 주세요.');
   return dir;
+}
+
+/** 심볼릭 링크를 따라가도 작업 폴더 안인지 확인한다. */
+function insideOf(cwd, value) {
+  let root;
+  let file;
+  try { root = fs.realpathSync(cwd); file = fs.realpathSync(path.resolve(root, value || '')); } catch { throw new HttpError(404, '파일이 없습니다.'); }
+  if (file !== root && !file.startsWith(root + path.sep)) throw new HttpError(403, '작업 폴더 밖의 파일은 열 수 없습니다.');
+  return { root, file };
 }
 
 function folder(value, create = false) {

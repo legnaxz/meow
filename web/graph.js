@@ -23,7 +23,7 @@ export function renderGraph(dept, { selected, onSelect }) {
   const layout = () => {
     const width = root.clientWidth;
     if (!width) return;
-    const narrow = width < 720;
+    const narrow = width < 660;
     const place = new Map();
     let height;
     if (narrow) {

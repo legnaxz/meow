@@ -46,7 +46,9 @@ export class Herdr {
 
   workspaces() {
     if (!this.snapshot) return [];
-    const { workspaces = [], tabs = [], panes = [] } = this.snapshot;
+    const { workspaces = [], tabs = [], panes = [], layouts = [] } = this.snapshot;
+    const rects = new Map(layouts.flatMap((l) => l.panes.map((p) => [p.pane_id, p.rect])));
+    const here = (p) => p.foreground_cwd || p.cwd || null; // 탭 안에서 cd로 옮겨 간 폴더
     return workspaces.map((w) => ({
       id: w.workspace_id,
       label: w.label,
@@ -55,6 +57,8 @@ export class Herdr {
         id: t.tab_id,
         label: t.label,
         paneId: panes.find((p) => p.tab_id === t.tab_id)?.pane_id || null,
+        cwd: panes.filter((p) => p.tab_id === t.tab_id).map(here).find(Boolean) || null,
+        panes: panes.filter((p) => p.tab_id === t.tab_id).map((p) => ({ id: p.pane_id, cwd: here(p), label: p.label || null, agent: p.agent || null, session: p.agent_session || null, status: p.agent_status, rect: rects.get(p.pane_id) || null })),
       })),
     }));
   }
@@ -69,6 +73,7 @@ export class Herdr {
     return { tabId: r.root_pane.tab_id, paneId: r.root_pane.pane_id };
   }
 
+  renameWorkspace(id, label) { return this.request('workspace.rename', { workspace_id: id, label }); }
   renameTab(tabId, label) { return this.request('tab.rename', { tab_id: tabId, label }); }
 
   /** 셸만 떠 있는 빈 창일 때만 명령을 실행한다. 사용자가 쓰던 창에는 글자를 보내지 않는다. */

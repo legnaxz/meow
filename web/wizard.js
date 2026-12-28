@@ -27,7 +27,8 @@ export function openWizard({ state, company, tab, done }) {
   const ready = state.engines.filter((e) => e.ok).map((e) => e.id);
   const first = ready[0] || 'claude';
   const draft = {
-    name: tab && !/^\d+$/.test(tab.label) ? tab.label : '', goal: '', cwd: '', start: true,
+    name: tab && !/^\d+$/.test(tab.label) ? tab.label : '', goal: '', start: true,
+    cwd: tab?.cwd && tab.cwd !== company.cwd ? tab.cwd : '', // 있던 탭이면 그 탭의 폴더에서 이어서 일한다
     roles: state.presets.roles.map((r) => ({ ...r, id: r.kind, engine: first, model: '', effort: '', speed: '', enabled: true })),
     rules: state.presets.rules.map((text) => ({ text, on: true })),
     skills: {},
