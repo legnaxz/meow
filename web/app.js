@@ -1,0 +1,329 @@
+import { act, api, confirmBox, DEPT_STATUS, h, modal, rich, STATUS, time, toast } from './dom.js';
+import { renderGraph } from './graph.js';
+import { openCompany, openWizard, roleControls, ruleEditor, skillPicker } from './wizard.js';
+
+const $ = (id) => document.getElementById(id);
+const ui = { company: localStorage.getItem('meow-company'), dept: localStorage.getItem('meow-dept'), panel: 'flow', selected: null, open: new Set(), draft: null, apply: 'next', role: null };
+let state = null;
+let dept = null;
+let view = null; // 현재 부서 화면의 고정 요소들
+let knownTabs = null;
+
+const PANELS = { flow: '흐름', session: '세션', harness: '하네스', skill: '스킬', output: '산출물' };
+const APPLY = {
+  next: ['다음 턴부터', '하던 일은 그대로 끝내고, 세션을 유지한 채 다음 프롬프트부터 새 하네스를 씁니다.'],
+  now: ['지금 바로', '하던 일을 끊고, 같은 세션에서 새 하네스로 이어서 합니다.'],
+  restart: ['세션 재시작', '모든 세션을 비우고 새로 엽니다. 하던 일은 새 세션에서 다시 시작합니다.'],
+};
+
+// ── 불러오기 ───────────────────────────────
+
+async function loadState() {
+  state = await api('GET', '/api/state');
+  if (!state.companies.some((c) => c.id === ui.company)) ui.company = state.companies[0]?.id || null;
+  const company = current();
+  if (!company?.depts.some((d) => d.id === ui.dept)) { ui.dept = company?.depts[0]?.id || null; ui.draft = null; }
+  localStorage.setItem('meow-company', ui.company || '');
+  localStorage.setItem('meow-dept', ui.dept || '');
+  drawRail();
+  drawTabs();
+  noticeNewTabs();
+}
+
+async function loadDept() {
+  const id = ui.dept;
+  const next = id ? await api('GET', `/api/depts/${id}`).catch(() => null) : null;
+  if (id !== ui.dept) return;
+  dept = next;
+  drawMain();
+}
+
+const refresh = async () => { await loadState(); await loadDept(); };
+const current = () => state.companies.find((c) => c.id === ui.company);
+
+function pickCompany(id) { ui.company = id; ui.dept = null; reset(); refresh().catch((e) => toast(e.message)); }
+function pickDept(id) { ui.dept = id; reset(); refresh().catch((e) => toast(e.message)); }
+function reset() { ui.selected = null; ui.open.clear(); ui.draft = null; ui.role = null; view = null; }
+
+/** herdr에서 새로 연 탭을 발견하면 세팅 마법사를 띄운다. */
+function noticeNewTabs() {
+  const tabs = state.companies.flatMap((c) => c.newTabs.map((t) => ({ company: c.id, id: t.id })));
+  const ids = new Set(tabs.map((t) => t.id));
+  if (knownTabs && state.herdr.connected) {
+    const fresh = tabs.find((t) => !knownTabs.has(t.id));
+    // 이 화면에서 부서를 만드는 도중에도 잠깐 새 탭으로 보이므로 조금 기다렸다 확인한다.
+    if (fresh) setTimeout(() => {
+      const company = state.companies.find((c) => c.id === fresh.company);
+      const tab = company?.newTabs.find((t) => t.id === fresh.id);
+      if (tab && !document.querySelector('dialog[open]') && !typing()) wizard(company, tab);
+    }, 2500);
+  }
+  if (state.herdr.connected) knownTabs = new Set([...(knownTabs || []), ...ids]);
+}
+const typing = () => ['TEXTAREA', 'INPUT'].includes(document.activeElement?.tagName) && document.activeElement.value;
+
+function wizard(company, tab) {
+  openWizard({ state, company, tab, done: (id) => { ui.company = company.id; pickDept(id); } });
+}
+
+// ── 회사와 탭 ──────────────────────────────
+
+function drawRail() {
+  $('rail').replaceChildren(
+    h('div.brand', 'Meow'),
+    h('nav', state.companies.map((c) => h(`button.company${c.id === ui.company ? '.on' : ''}`, { 'aria-current': c.id === ui.company ? 'true' : null, onclick: () => pickCompany(c.id) },
+      h('b', c.name), h('small', c.depts.length ? `부서 ${c.depts.length}` : '부서 없음', c.depts.some((d) => d.status === 'running') && ' · 진행 중', c.depts.some((d) => d.status === 'waiting') && ' · 답 필요')))),
+    h('button.new', { onclick: () => openCompany({ herdr: state.herdr.connected, done: pickCompany }) }, '새 회사'),
+    h('div.foot',
+      h('small', state.herdr.connected ? 'herdr 연결됨' : 'herdr 연결 안 됨'),
+      state.engines.map((e) => h('small', `${e.id === 'claude' ? 'Claude Code' : 'Codex'} ${e.ok ? '사용 가능' : '없음'}`)),
+      h('button', {
+        onclick: () => { const root = document.documentElement; root.dataset.theme = root.dataset.theme === 'black' ? 'white' : 'black'; localStorage.setItem('meow-theme', root.dataset.theme); drawRail(); },
+      }, document.documentElement.dataset.theme === 'black' ? '흰 바탕' : '검은 바탕')));
+}
+
+function drawTabs() {
+  const company = current();
+  if (!company) { $('tabs').replaceChildren(); return; }
+  $('tabs').replaceChildren(
+    h('nav',
+      company.depts.map((d) => h(`button.tab.${d.status}${d.id === ui.dept ? '.on' : ''}`, { 'aria-current': d.id === ui.dept ? 'page' : null, onclick: () => pickDept(d.id) }, h('b', d.name), h('small', DEPT_STATUS[d.status]))),
+      company.newTabs.map((t) => h('button.tab.blank', { onclick: () => wizard(company, t) }, h('b', t.label), h('small', '세팅하기'))),
+      h('button.tab.add', { onclick: () => wizard(company) }, h('b', '새 부서'))));
+}
+
+// ── 부서 화면 ──────────────────────────────
+
+function drawMain() {
+  const main = $('main');
+  if (!dept) {
+    view = null;
+    const company = current();
+    main.replaceChildren(h('div.empty',
+      h('h1', company ? `${company.name}에 부서를 만드세요` : '회사를 만드세요'),
+      h('p', company ? '부서 하나가 목표 하나를 맡습니다. 프롬프트 마스터가 팀을 지휘합니다.' : '회사 하나가 작업 폴더 하나를 맡습니다. herdr가 켜져 있으면 스페이스가 여기에 나타납니다.'),
+      h('button.primary', { onclick: () => (company ? wizard(company) : openCompany({ herdr: state.herdr.connected, done: pickCompany })) }, company ? '새 부서' : '새 회사'),
+      company && !company.linked && h('button', { onclick: () => confirmBox('회사 지우기', `"${company.name}"을 목록에서 지웁니다. 폴더의 파일은 그대로 남습니다.`, '지우기', async () => { await api('DELETE', `/api/companies/${company.id}`); await refresh(); }) }, '이 회사 지우기')));
+    return;
+  }
+  if (view?.id !== dept.id) buildView(main);
+  drawHead();
+  view.graph.replaceChildren(renderGraph(dept, { selected: ui.selected, onSelect: select }));
+  drawPanel();
+}
+
+function buildView(main) {
+  const input = h('textarea', { rows: 2, placeholder: '프롬프트 마스터에게 지시하기', 'aria-label': '지시' });
+  const send = act(async () => {
+    if (!input.value.trim()) return;
+    await api('POST', `/api/depts/${dept.id}/command`, { text: input.value });
+    input.value = '';
+  });
+  const rule = act(async () => {
+    if (!input.value.trim()) return;
+    const r = await api('POST', `/api/depts/${dept.id}/harness`, { addRule: input.value, note: `규칙 추가: ${input.value.trim().slice(0, 200)}`, apply: 'next' });
+    input.value = '';
+    toast(`하네스 v${r.version}: 이 탭의 모든 세션이 다음 턴부터 따릅니다.`);
+  });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+  view = { id: dept.id, head: h('div.head'), say: h('div'), graph: h('div'), panelTabs: h('div.ptabs', { role: 'tablist' }), panel: h('div.pbody') };
+  main.replaceChildren(
+    h('section.stage', view.head, view.say, view.graph,
+      h('div.composer', input, h('div', h('button', { onclick: rule }, '이 탭 전체 규칙으로'), h('button.primary', { onclick: send }, '지시 보내기')))),
+    h('section.panel', view.panelTabs, view.panel));
+}
+
+function drawHead() {
+  const live = ['running', 'waiting'].includes(dept.status);
+  view.head.replaceChildren(
+    h('div', h('h1', dept.name), h('p.goal', { title: dept.goal }, dept.goal)),
+    h('div.tools',
+      h('span.state', DEPT_STATUS[dept.status]),
+      live && dept.status === 'running' && h('button', { onclick: act(() => api('POST', `/api/depts/${dept.id}/pause`)) }, '멈추기'),
+      dept.paused && h('button.primary', { onclick: act(() => api('POST', `/api/depts/${dept.id}/resume`)) }, '계속하기'),
+      h('button', { onclick: () => confirmBox('부서 지우기', `"${dept.name}"의 대화 기록과 하네스를 지웁니다. 작업 폴더의 파일과 herdr 탭은 그대로 남습니다.`, '지우기', async () => { await api('DELETE', `/api/depts/${dept.id}`); ui.dept = null; reset(); await refresh(); }) }, '지우기')));
+  const last = dept.prompts.filter((p) => ['order', 'review'].includes(p.kind) && p.result).at(-1);
+  view.say.replaceChildren(...[
+    dept.paused && h('div.say.stop', h('b', '멈춤'), h('p', dept.pauseReason)),
+    last && h('div.say', h('b', '프롬프트 마스터'), rich(last.result)),
+  ].filter(Boolean));
+}
+
+function select(target) {
+  ui.selected = target;
+  if (target.node) { ui.panel = 'session'; ui.role = null; } else ui.panel = 'flow';
+  drawMain();
+}
+
+function drawPanel() {
+  view.panelTabs.replaceChildren(...Object.entries(PANELS).map(([id, label]) => h(`button${ui.panel === id ? '.on' : ''}`, {
+    role: 'tab', 'aria-selected': String(ui.panel === id),
+    onclick: () => { ui.panel = id; ui.draft = null; ui.role = null; if (id !== 'session' && ui.selected?.node) ui.selected = null; drawMain(); },
+  }, label)));
+  // 고치는 중인 내용은 새 소식이 와도 다시 그리지 않는다.
+  const editing = (ui.draft || ui.role) && view.panel.dataset.panel === ui.panel;
+  if (editing) return;
+  const top = view.panel.dataset.panel === ui.panel ? view.panel.scrollTop : 0;
+  view.panel.dataset.panel = ui.panel;
+  view.panel.replaceChildren(...[{ flow, session, harness, skill, output }[ui.panel]()].flat().filter(Boolean));
+  view.panel.scrollTop = top;
+}
+
+const nameOf = (id) => ({ boss: '사장', team: '팀', all: '전원' })[id] || dept.roles.find((r) => r.id === id)?.name || id;
+
+function flow() {
+  const edge = ui.selected?.edge;
+  const [from, to] = edge ? edge.split('>') : [];
+  const list = dept.prompts.filter((p) => !edge || (p.from === from && p.to === to)).slice().reverse();
+  return [
+    edge && h('div.line', h('b', `${nameOf(from)} → ${nameOf(to)}`), h('button', { onclick: () => { ui.selected = null; drawMain(); } }, '전체 보기')),
+    !list.length && h('p.hint', '아직 오간 프롬프트가 없습니다. 아래에서 첫 지시를 보내 보세요.'),
+    ...list.map(entry),
+  ];
+}
+
+function entry(p) {
+  if (p.kind === 'harness') return h('div.entry.rulebar', h('b', p.title), h('span', `${p.text} · ${APPLY[p.apply][0]}`), h('small', time(p.at)));
+  const box = h(`details.entry.${p.status}`, { open: ui.open.has(p.id), ontoggle: (e) => { if (e.target !== box) return; if (box.open) ui.open.add(p.id); else ui.open.delete(p.id); } },
+    h('summary', h('span.route', `${nameOf(p.from)} → ${nameOf(p.to)}`), h('em', STATUS[p.status]), h('b', p.no ? `${p.no} ${p.title}` : p.title),
+      h('small.mono', time(p.startedAt || p.at), p.sessionId && ` · 세션 ${p.sessionId.slice(0, 8)}`, p.harnessVersion && ` · 하네스 v${p.harnessVersion}`)));
+  if (!ui.open.has(p.id)) { box.addEventListener('toggle', () => { if (box.open && box.children.length === 1) fill(); }); return box; }
+  fill();
+  return box;
+
+  function fill() {
+    box.append(h('div.detail',
+      h('h5', '보낸 프롬프트'), h('pre', p.sent || p.text),
+      p.after.length > 0 && h('p.hint', `함께 전달된 보고: ${p.after.map((id) => { const a = dept.prompts.find((x) => x.id === id); return a ? `${a.no} ${nameOf(a.to)}` : ''; }).join(', ')}`),
+      p.log.length > 0 && h('h5', '세션에서 한 일'),
+      p.log.length > 0 && h('div.log', p.log.slice(-60).map((l) => h(`div.${l.kind}`, h('small', time(l.at)), h('span', l.text.length > 400 ? `${l.text.slice(0, 400)}…` : l.text)))),
+      p.result && [h('h5', p.kind === 'task' ? '보고' : '답'), rich(p.result)],
+      p.error && [h('h5', '오류'), h('pre', p.error)],
+      p.files.length > 0 && [h('h5', '바꾼 파일'), h('div.files', p.files.map(fileButton))],
+      p.kind === 'task' && ['queued', 'running'].includes(p.status) && h('button', { onclick: act(() => api('POST', `/api/depts/${dept.id}/cancel`, { promptId: p.id })) }, '이 작업 취소')));
+  }
+}
+
+function session() {
+  const picked = ui.selected?.node;
+  return dept.roles.filter((r) => !picked || r.id === picked).map((r) => {
+    const edit = () => {
+      ui.role = { ...r };
+      const box = h('div.entry', h('b', r.name), h('label', '이름', h('input', { value: r.name, oninput: (e) => { ui.role.name = e.target.value; } })),
+        h('label', '맡은 일', h('textarea', { rows: 4, value: r.brief, oninput: (e) => { ui.role.brief = e.target.value; } })), roleControls(state, ui.role),
+        r.kind !== 'master' && h('label.check', h('input', { type: 'checkbox', checked: r.enabled, onchange: (e) => { ui.role.enabled = e.target.checked; } }), '팀에 포함'),
+        h('p.hint', '다음 턴부터 적용됩니다. 엔진을 바꾸면 새 세션으로 시작합니다.'),
+        h('div.actions', h('button', { onclick: () => { ui.role = null; drawMain(); } }, '취소'), h('button.primary', {
+          onclick: act(async () => { const { name, brief, engine, model, perm, enabled } = ui.role; await api('POST', `/api/depts/${dept.id}/roles/${r.id}`, { name, brief, engine, model, perm, enabled }); ui.role = null; await loadDept(); }),
+        }, '저장')));
+      view.panel.replaceChildren(box);
+    };
+    const row = (k, v) => [h('dt', k), h('dd', v)];
+    const loaded = r.loadedSkills?.length > 0;
+    return h(`div.entry${r.enabled ? '' : '.off'}`,
+      h('div.line', h('b', r.name), h('em', r.busy ? '진행 중' : r.enabled ? '쉬는 중' : '빠짐')),
+      h('p', r.brief),
+      h('dl', row('세션', h('span.mono', r.sessionId || '아직 없음')), row('엔진', `${r.engine === 'claude' ? 'Claude Code' : 'Codex'} · ${r.model || r.activeModel || '기본 모델'}`), row('권한', state.presets.perms[r.perm]),
+        row('하네스', r.harnessSeen ? `v${r.harnessSeen}${r.harnessSeen !== dept.harness.version ? ` (다음 턴에 v${dept.harness.version})` : ''}` : `다음 턴에 v${dept.harness.version}`), row('턴', String(r.turns || 0)),
+        loaded && row('불러온 스킬', h('details', h('summary', `${r.loadedSkills.length}개`), r.loadedSkills.join(', ')))),
+      h('div.actions',
+        r.sessionId && h('button', { onclick: act(async () => { await navigator.clipboard.writeText(r.engine === 'codex' ? `codex resume ${r.sessionId}` : `claude --resume ${r.sessionId}`); toast('터미널에서 이어 볼 명령을 복사했습니다.'); }) }, '이어 보기 명령 복사'),
+        h('button', { onclick: act(async () => { await api('POST', `/api/depts/${dept.id}/roles/${r.id}/restart`); toast(`${r.name}은(는) 새 세션으로 시작합니다.`); }) }, '세션 재시작'),
+        h('button', { onclick: edit }, '고치기')));
+  });
+}
+
+function applyBar(save) {
+  const box = h('fieldset.apply', h('legend', '언제 적용할까요'));
+  const note = h('p.hint', APPLY[ui.apply][1]);
+  for (const [id, [label]] of Object.entries(APPLY)) box.append(h('label.check', h('input', { type: 'radio', name: 'apply', checked: ui.apply === id, onchange: () => { ui.apply = id; note.textContent = APPLY[id][1]; } }), label));
+  box.append(note, h('button.primary', { onclick: act(async () => { const r = await save(ui.apply); ui.draft = null; toast(`하네스 v${r.version}을 이 탭 전체에 적용했습니다.`); await loadDept(); }) }, '이 탭 전체에 적용'));
+  return box;
+}
+
+function harness() {
+  const draft = { goal: dept.goal, rules: structuredClone(dept.harness.rules) };
+  const dirty = () => { ui.draft = draft; };
+  const past = dept.history.slice(0, -1).reverse();
+  return [
+    h('p.hint', `지금 v${dept.harness.version}. 이 탭의 모든 세션에 똑같이 들어갑니다.`),
+    h('label', '목표', h('textarea', { rows: 4, value: draft.goal, oninput: (e) => { draft.goal = e.target.value; dirty(); } })),
+    h('h5', '규칙'), ruleEditor(draft.rules, dirty),
+    applyBar((apply) => api('POST', `/api/depts/${dept.id}/harness`, { goal: draft.goal, rules: draft.rules, note: '규칙과 목표 수정', apply })),
+    past.length > 0 && h('h5', '이전 버전'),
+    ...past.map((v) => h('div.version', h('b', `v${v.version}`), h('span', v.note), h('small', time(v.at)), h('button', {
+      onclick: act(async () => { const r = await api('POST', `/api/depts/${dept.id}/rollback`, { version: v.version, apply: ui.apply }); ui.draft = null; toast(`v${v.version} 내용으로 하네스 v${r.version}을 만들었습니다.`); await loadDept(); }),
+    }, '되돌리기'))),
+  ];
+}
+
+const skillCache = new Map();
+function skill() {
+  const id = dept.id;
+  const choices = { ...dept.harness.skills };
+  const list = h('div');
+  const fill = () => {
+    const skills = skillCache.get(id);
+    list.replaceChildren(skillPicker(skills, choices, () => { ui.draft = { choices }; }));
+  };
+  if (skillCache.has(id)) fill(); else list.textContent = '스킬을 찾는 중입니다.';
+  if (!skillCache.has(id)) api('GET', `/api/skills?dept=${id}`).then((s) => { skillCache.set(id, s); if (!ui.draft) fill(); }, (e) => { list.textContent = e.message; });
+  return [
+    h('p.hint', '켜고 끈 결과는 이 탭의 세션에만 적용됩니다. 다른 탭과 원래 스킬 파일은 바뀌지 않습니다.'),
+    applyBar((apply) => {
+      const names = (skillCache.get(id) || []).filter((s) => (choices[s.key] ?? s.defaultOn) !== (dept.harness.skills[s.key] ?? s.defaultOn)).map((s) => `${s.name} ${(choices[s.key] ?? s.defaultOn) ? '켬' : '끔'}`);
+      if (!names.length) throw new Error('바꾼 스킬이 없습니다.');
+      return api('POST', `/api/depts/${id}/harness`, { skills: choices, note: `스킬: ${names.slice(0, 6).join(', ')}${names.length > 6 ? ` 외 ${names.length - 6}개` : ''}`, apply });
+    }),
+    list,
+    h('button', { onclick: () => { skillCache.delete(id); ui.draft = null; drawPanel(); } }, '스킬 다시 찾기'),
+  ];
+}
+
+function output() {
+  const by = new Map();
+  for (const p of dept.prompts) for (const f of p.files) by.set(f, nameOf(p.to));
+  const rest = [...by.keys()].filter((f) => !dept.deliverables.includes(f)).reverse();
+  return [
+    h('p.mono.hint', dept.cwd),
+    !by.size && !dept.deliverables.length && h('p.hint', '아직 만들어진 파일이 없습니다.'),
+    dept.deliverables.length > 0 && h('h5', '마스터가 고른 산출물'), h('div.files', dept.deliverables.map(fileButton)),
+    rest.length > 0 && h('h5', '바뀐 파일'), h('div.files', rest.map((f) => fileButton(f, by.get(f)))),
+  ];
+}
+
+function fileButton(file, who) {
+  return h('button.file', {
+    onclick: act(async () => {
+      const r = await api('GET', `/api/depts/${dept.id}/file?path=${encodeURIComponent(file)}`);
+      modal(file, () => h('div.body', r.binary ? h('p', `미리 볼 수 없는 파일입니다 (${r.size.toLocaleString()}바이트).`) : [r.cut && h('p.hint', '앞부분만 보여 줍니다.'), h('pre.source', r.text)]), { wide: true });
+    }),
+  }, h('span', file), typeof who === 'string' && h('small', who));
+}
+
+// ── 시작 ───────────────────────────────────
+
+let pending = { state: false, dept: false };
+let timer = null;
+function schedule(kind) {
+  pending[kind] = true;
+  if (timer) return;
+  timer = setTimeout(async () => {
+    const jobs = pending;
+    pending = { state: false, dept: false };
+    try { if (jobs.state) await loadState(); if (jobs.dept || (jobs.state && ui.dept !== dept?.id)) await loadDept(); } catch (error) { toast(error.message); }
+    timer = null;
+    if (pending.state || pending.dept) schedule(pending.state ? 'state' : 'dept');
+  }, 200);
+}
+
+const events = new EventSource('/api/events');
+let dropped = false;
+events.onmessage = (event) => {
+  const message = JSON.parse(event.data);
+  if (message.type === 'dept') { schedule('state'); if (message.id === ui.dept) schedule('dept'); } else schedule('state');
+};
+events.onopen = () => { if (dropped) { dropped = false; toast('다시 연결했습니다.'); refresh().catch(() => {}); } };
+events.onerror = () => { if (!dropped) toast('서버와 연결이 끊겼습니다. 다시 연결하는 중입니다.'); dropped = true; };
+
+refresh().catch((error) => toast(error.message));

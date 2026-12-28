@@ -1,0 +1,413 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { expandHome, loadConfig, loginPath } from './config.mjs';
+import { Engines } from './engines.mjs';
+import { Herdr } from './herdr.mjs';
+import { Orchestrator } from './orchestrator.mjs';
+import { PERMS, ROLE_PRESETS, RULE_PRESETS } from './roles.mjs';
+import { listSkills } from './skills.mjs';
+import { Store, newId } from './store.mjs';
+
+const WEB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
+const CLI = path.join(WEB, '..', 'bin', 'meow.mjs');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
+const HERDR_STATE = { running: 'working', waiting: 'blocked', paused: 'blocked', done: 'idle', idle: 'idle' };
+
+class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
+const bad = (message) => new HttpError(400, message);
+
+export async function startApp(overrides = {}) {
+  const config = { ...loadConfig(), ...overrides };
+  const engines = overrides.engines || new Engines({ PATH: await loginPath(), stateDir: config.stateDir });
+  await engines.detect?.();
+  const store = new Store(config.stateDir);
+  const herdr = new Herdr(config.herdrSocket);
+  const clients = new Set();
+  const reported = new Map();
+  const broadcast = (message) => { for (const res of clients) res.write(`data: ${JSON.stringify(message)}\n\n`); };
+  const emit = (dept) => { broadcast({ type: 'dept', id: dept.id }); reportHerdr(dept); };
+  const orchestrator = new Orchestrator({ store, engines, emit });
+
+  // ── herdr 동기화: 스페이스는 회사, 탭은 부서 ──────────
+
+  function reportHerdr(dept) {
+    if (!herdr.connected || !dept.herdrPaneId) return;
+    const state = HERDR_STATE[dept.status] || 'idle';
+    const key = `${dept.herdrPaneId} ${state}`;
+    if (reported.get(dept.id) === key) return;
+    reported.set(dept.id, key);
+    herdr.report(dept.herdrPaneId, state, dept.pauseReason || dept.goal.slice(0, 80)).catch(() => reported.delete(dept.id));
+  }
+
+  // herdr는 셸만 떠 있는 창의 상태 보고를 곧 지운다. 탭에 작은 상황판을 띄워 두면 상태가 유지된다.
+  function openBoard(dept) {
+    if (!dept.herdrPaneId || config.board === false) return;
+    const quote = (s) => `'${s.replaceAll("'", "'\\''")}'`;
+    herdr.runInIdleShell(dept.herdrPaneId, `env MEOW_STATE_DIR=${quote(config.stateDir)} MEOW_PORT=${config.port} ${quote(process.execPath)} ${quote(CLI)} watch ${dept.id}`)
+      .then(() => reported.delete(dept.id), (error) => console.error(`herdr 상황판: ${error.message}`));
+  }
+
+  let lastView = '';
+  async function syncHerdr() {
+    const was = herdr.connected;
+    await herdr.refresh();
+    if (herdr.connected && !was) reported.clear();
+    const spaces = herdr.workspaces();
+    let changed = false;
+    for (const space of spaces) {
+      let company = store.companies.find((c) => c.herdrId === space.id)
+        // herdr가 다시 켜지며 번호가 바뀐 스페이스는 이름과 폴더로 다시 잇는다.
+        || store.companies.find((c) => c.herdrId && !spaces.some((s) => s.id === c.herdrId) && c.name === space.label && c.cwd === space.cwd);
+      if (!company) {
+        company = { id: newId('co'), createdAt: Date.now(), name: space.label, cwd: space.cwd, auto: true };
+        store.companies.push(company);
+      }
+      if (company.herdrId !== space.id || company.name !== space.label) { company.herdrId = space.id; company.name = space.label; changed = true; }
+      for (const dept of store.deptsOf(company.id)) {
+        const tab = space.tabs.find((t) => t.id === dept.herdrTabId)
+          || (dept.herdrTabId && space.tabs.find((t) => t.label === dept.name && !store.deptsOf(company.id).some((d) => d !== dept && d.herdrTabId === t.id)));
+        const next = tab ? { herdrTabId: tab.id, herdrPaneId: tab.paneId } : { herdrPaneId: null };
+        if (tab && tab.label !== dept.name) next.name = tab.label;
+        if (Object.entries(next).some(([k, v]) => dept[k] !== v)) { Object.assign(dept, next); orchestrator.touch(dept); }
+        reportHerdr(dept);
+      }
+    }
+    if (herdr.connected) {
+      const keep = store.companies.filter((c) => !c.auto || spaces.some((s) => s.id === c.herdrId) || store.deptsOf(c.id).length);
+      if (keep.length !== store.companies.length) { store.companies = keep; changed = true; }
+    }
+    if (changed) store.saveCompanies();
+    const view = JSON.stringify([herdr.connected, spaces]);
+    if (view !== lastView) { lastView = view; broadcast({ type: 'state' }); }
+  }
+
+  // ── 화면에 보내는 모양 ──────────────────────────────
+
+  function stateView() {
+    const spaces = herdr.workspaces();
+    return {
+      herdr: { connected: herdr.connected },
+      engines: engines.list(),
+      presets: { roles: ROLE_PRESETS, rules: RULE_PRESETS, perms: PERMS },
+      companies: store.companies.map((c) => {
+        const depts = store.deptsOf(c.id);
+        const space = spaces.find((s) => s.id === c.herdrId);
+        return {
+          id: c.id, name: c.name, cwd: c.cwd, linked: Boolean(space),
+          depts: depts.map((d) => ({ id: d.id, name: d.name, status: d.status, goal: d.goal })),
+          newTabs: (space?.tabs || []).filter((t) => !depts.some((d) => d.herdrTabId === t.id)).map((t) => ({ id: t.id, label: t.label })),
+        };
+      }),
+    };
+  }
+
+  const deptOf = (id) => { const d = store.depts.get(id); if (!d) throw new HttpError(404, '부서를 찾지 못했습니다.'); return d; };
+  const companyOf = (id) => { const c = store.company(id); if (!c) throw new HttpError(404, '회사를 찾지 못했습니다.'); return c; };
+  const cwdOf = (dept) => dept.cwd || companyOf(dept.companyId).cwd;
+
+  const routes = {
+    'GET /api/state': () => stateView(),
+
+    'POST /api/companies': async (_, body) => {
+      const name = text(body.name, '회사 이름', 80);
+      const cwd = folder(body.cwd, body.createFolder);
+      const company = { id: newId('co'), createdAt: Date.now(), name, cwd };
+      if (herdr.connected) {
+        const made = await herdr.createWorkspace(name, cwd);
+        company.herdrId = made.workspaceId;
+      }
+      // 스페이스를 만드는 사이 동기화가 먼저 등록했으면 그 항목을 쓴다.
+      const existing = company.herdrId && store.companies.find((c) => c.herdrId === company.herdrId);
+      if (existing) delete existing.auto; else store.companies.push(company);
+      store.saveCompanies();
+      await syncHerdr();
+      broadcast({ type: 'state' });
+      return { id: (existing || company).id };
+    },
+
+    'DELETE /api/companies/:id': ({ id }) => {
+      const company = companyOf(id);
+      if (store.deptsOf(id).length) throw bad('부서가 남아 있는 회사는 지울 수 없습니다.');
+      if (herdr.workspaces().some((s) => s.id === company.herdrId)) throw bad('herdr 스페이스와 연결된 회사입니다. herdr에서 스페이스를 닫으면 사라집니다.');
+      store.companies = store.companies.filter((c) => c !== company);
+      store.saveCompanies();
+      broadcast({ type: 'state' });
+    },
+
+    'POST /api/depts': async (_, body) => {
+      const company = companyOf(body.companyId);
+      const name = text(body.name, '부서 이름', 80);
+      const goal = text(body.goal, '목표', 8000);
+      const roles = rolesFrom(body.roles);
+      const cwd = body.cwd ? folder(body.cwd, body.createFolder) : null;
+      if (!cwd) folder(company.cwd);
+      let tabId = null;
+      let paneId = null;
+      if (herdr.connected && company.herdrId) {
+        if (body.herdrTabId) {
+          tabId = String(body.herdrTabId);
+          if ([...store.depts.values()].some((d) => d.herdrTabId === tabId)) throw bad('이미 부서가 있는 탭입니다.');
+          paneId = herdr.workspaces().flatMap((s) => s.tabs).find((t) => t.id === tabId)?.paneId || null;
+          await herdr.renameTab(tabId, name);
+        } else {
+          ({ tabId, paneId } = await herdr.createTab(company.herdrId, name, cwd || company.cwd));
+        }
+      }
+      if (company.auto) { delete company.auto; store.saveCompanies(); }
+      const dept = orchestrator.createDept({
+        companyId: company.id, name, goal, cwd, roles, herdrTabId: tabId, herdrPaneId: paneId,
+        harness: { rules: rulesFrom(body.rules), skills: choicesFrom(body.skills) },
+      });
+      openBoard(dept);
+      await syncHerdr();
+      if (body.start) orchestrator.command(dept, `목표를 이루기 위한 일을 시작해라.\n\n목표: ${goal}`);
+      broadcast({ type: 'state' });
+      return { id: dept.id };
+    },
+
+    'GET /api/depts/:id': ({ id }) => {
+      const dept = deptOf(id);
+      return { ...dept, cwd: cwdOf(dept), roles: dept.roles.map((r) => ({ ...r, busy: orchestrator.running.has(r.id) })) };
+    },
+
+    'DELETE /api/depts/:id': async ({ id }) => {
+      const dept = deptOf(id);
+      dept.paused = true;
+      orchestrator.interrupt(dept, 'cancel');
+      store.removeDept(id);
+      fs.rmSync(path.join(config.stateDir, 'plugins', id), { recursive: true, force: true });
+      broadcast({ type: 'state' });
+    },
+
+    'POST /api/depts/:id/command': ({ id }, body) => ({ id: orchestrator.command(deptOf(id), text(body.text, '지시', 50000)).id }),
+
+    'POST /api/depts/:id/harness': ({ id }, body) => {
+      const dept = deptOf(id);
+      const change = {};
+      if (body.addRule) change.rules = [...dept.harness.rules, { id: newId('r'), text: text(body.addRule, '규칙', 2000), on: true }];
+      if (body.rules) change.rules = rulesFrom(body.rules);
+      if (body.skills) change.skills = choicesFrom(body.skills);
+      if (body.goal !== undefined) change.goal = text(body.goal, '목표', 8000);
+      if (!Object.keys(change).length) throw bad('바꿀 내용이 없습니다.');
+      change.note = body.note ? text(body.note, '메모', 300) : undefined;
+      orchestrator.setHarness(dept, change, applyMode(body.apply));
+      return { version: dept.harness.version };
+    },
+
+    'POST /api/depts/:id/rollback': ({ id }, body) => {
+      const dept = deptOf(id);
+      orchestrator.rollback(dept, Number(body.version), applyMode(body.apply));
+      return { version: dept.harness.version };
+    },
+
+    'POST /api/depts/:id/pause': ({ id }) => orchestrator.pause(deptOf(id)),
+    'POST /api/depts/:id/resume': ({ id }) => orchestrator.resume(deptOf(id)),
+
+    'POST /api/depts/:id/cancel': ({ id }, body) => {
+      const dept = deptOf(id);
+      const prompt = dept.prompts.find((p) => p.id === body.promptId);
+      if (!prompt) throw bad('작업을 찾지 못했습니다.');
+      orchestrator.cancel(dept, prompt);
+    },
+
+    'POST /api/depts/:id/roles/:role': ({ id, role: roleId }, body) => {
+      const dept = deptOf(id);
+      const role = dept.roles.find((r) => r.id === roleId);
+      if (!role) throw bad('팀원을 찾지 못했습니다.');
+      const [next] = rolesFrom([{ ...role, ...body, id: role.id, kind: role.kind }], false);
+      if (next.engine !== role.engine) role.sessionId = null; // 다른 CLI의 세션은 이어 갈 수 없다.
+      if (!next.enabled && dept.prompts.some((p) => p.to === role.id && ['queued', 'running'].includes(p.status))) throw bad('작업이 남아 있는 팀원은 뺄 수 없습니다.');
+      Object.assign(role, pickRole(next));
+      orchestrator.touch(dept);
+    },
+
+    'POST /api/depts/:id/roles/:role/restart': ({ id, role: roleId }) => {
+      const dept = deptOf(id);
+      const role = dept.roles.find((r) => r.id === roleId);
+      if (!role) throw bad('팀원을 찾지 못했습니다.');
+      orchestrator.restartRole(dept, role);
+    },
+
+    'GET /api/skills': (_, __, query) => {
+      const cwd = query.get('dept') ? cwdOf(deptOf(query.get('dept'))) : companyOf(query.get('company')).cwd;
+      return listSkills(cwd).map(({ key, name, description, sourceLabel, defaultOn }) => ({ key, name, description, sourceLabel, defaultOn }));
+    },
+
+    'GET /api/depts/:id/file': ({ id }, _, query) => {
+      const root = fs.realpathSync(cwdOf(deptOf(id)));
+      let file;
+      try { file = fs.realpathSync(path.resolve(root, query.get('path') || '')); } catch { throw new HttpError(404, '파일이 없습니다.'); }
+      if (!file.startsWith(root + path.sep)) throw new HttpError(403, '작업 폴더 밖의 파일은 열 수 없습니다.');
+      const stat = fs.statSync(file);
+      if (!stat.isFile()) throw bad('파일이 아닙니다.');
+      const bytes = Buffer.alloc(Math.min(stat.size, 400_000));
+      const fd = fs.openSync(file, 'r');
+      try { fs.readSync(fd, bytes, 0, bytes.length, 0); } finally { fs.closeSync(fd); }
+      if (bytes.includes(0)) return { path: query.get('path'), binary: true, size: stat.size };
+      return { path: query.get('path'), text: bytes.toString('utf8'), cut: stat.size > bytes.length, size: stat.size };
+    },
+  };
+  const table = Object.entries(routes).map(([key, run]) => {
+    const [method, pattern] = key.split(' ');
+    return { method, parts: pattern.split('/'), run };
+  });
+
+  // ── HTTP ─────────────────────────────────────────
+
+  const hosts = new Set(['127.0.0.1', 'localhost', '[::1]', ...config.allowedHosts]);
+  const hostName = (value) => String(value || '').replace(/:\d+$/, '');
+
+  const server = http.createServer(async (req, res) => {
+    const json = (status, value) => { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(value ?? { ok: true })); };
+    try {
+      res.setHeader('x-content-type-options', 'nosniff');
+      res.setHeader('referrer-policy', 'no-referrer');
+      res.setHeader('content-security-policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'");
+      // 이 서버는 명령을 실행할 수 있다. 다른 웹사이트가 브라우저를 통해 부르지 못하게 막는다.
+      if (!hosts.has(hostName(req.headers.host))) return json(403, { error: '허용되지 않은 주소입니다.' });
+      const url = new URL(req.url, `http://${req.headers.host}`);
+      if (req.method !== 'GET' && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) return json(403, { error: '다른 사이트의 요청은 받지 않습니다.' });
+
+      if (url.pathname === '/' && url.searchParams.has('token')) {
+        if (!same(url.searchParams.get('token'), config.token)) return json(401, { error: '접속 링크가 올바르지 않습니다.' });
+        res.writeHead(302, { location: '/', 'set-cookie': `meow=${config.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000` });
+        return res.end();
+      }
+      const cookie = /(?:^|;\s*)meow=([0-9a-f]+)/.exec(req.headers.cookie || '')?.[1];
+      const bearer = /^Bearer (.+)$/.exec(req.headers.authorization || '')?.[1];
+      if (!same(cookie || bearer || '', config.token)) {
+        if (url.pathname.startsWith('/api/')) return json(401, { error: '접속 링크로 다시 열어 주세요.' });
+        res.writeHead(401, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end('<!doctype html><meta charset="utf-8"><title>Meow</title><p style="font:16px/1.6 sans-serif;margin:20vh auto;max-width:28em">herdr에서 "Meow 웹 화면 열기"를 실행하거나, meow 폴더에서 <code>scripts/meow.sh open</code>을 실행해 접속해 주세요.</p>');
+      }
+
+      if (url.pathname === '/api/health') return json(200, { ok: true, pid: process.pid });
+      if (url.pathname === '/api/events') {
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+        res.write('retry: 1500\n\n');
+        clients.add(res);
+        req.on('close', () => clients.delete(res));
+        return;
+      }
+      if (url.pathname.startsWith('/api/')) {
+        const parts = url.pathname.split('/');
+        for (const route of table) {
+          const params = route.method === req.method && match(route.parts, parts);
+          if (params) return json(200, await route.run(params, req.method === 'GET' ? {} : await readBody(req), url.searchParams));
+        }
+        return json(404, { error: '없는 주소입니다.' });
+      }
+      const file = path.join(WEB, path.normalize(url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname)));
+      if (!file.startsWith(WEB + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return json(404, { error: '없는 파일입니다.' });
+      res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': file.endsWith('.woff2') ? 'max-age=31536000' : 'no-cache' });
+      fs.createReadStream(file).pipe(res);
+    } catch (error) {
+      if (!(error instanceof HttpError)) console.error(error);
+      if (!res.headersSent) json(error.status || 500, { error: error.message });
+      else res.end();
+    }
+  });
+
+  await syncHerdr();
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(config.port, config.host, resolve); });
+  let timer;
+  const loop = async () => { try { await syncHerdr(); } catch (error) { console.error(error); } timer = setTimeout(loop, 2000); };
+  timer = setTimeout(loop, 2000);
+  const beat = setInterval(() => { for (const res of clients) res.write(': \n\n'); }, 25000);
+
+  return {
+    port: server.address().port, config, store, orchestrator, herdr, syncHerdr,
+    async close() {
+      clearTimeout(timer);
+      clearInterval(beat);
+      orchestrator.stopAll();
+      store.flushAll();
+      for (const res of clients) res.end();
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+// ── 입력 확인 ────────────────────────────────────────
+
+function text(value, label, max) {
+  const clean = typeof value === 'string' ? value.trim() : '';
+  if (!clean) throw bad(`${label}을(를) 적어 주세요.`);
+  if (clean.length > max) throw bad(`${label}이(가) 너무 깁니다. ${max}자까지 쓸 수 있습니다.`);
+  return clean;
+}
+
+function folder(value, create = false) {
+  const dir = expandHome(value);
+  if (!path.isAbsolute(dir)) throw bad('폴더는 /나 ~로 시작하는 전체 경로로 적어 주세요.');
+  if (create) fs.mkdirSync(dir, { recursive: true });
+  if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw bad(`폴더가 없습니다: ${dir}`);
+  return path.resolve(dir);
+}
+
+const pickRole = ({ name, brief, engine, model, perm, enabled }) => ({ name, brief, engine, model, perm, enabled });
+
+function rolesFrom(input, whole = true) {
+  if (!Array.isArray(input) || input.length > 20) throw bad('팀 구성이 올바르지 않습니다.');
+  const used = new Set();
+  const roles = input.map((r) => {
+    const kind = /^[a-z]{1,20}$/.test(r.kind) ? r.kind : 'custom';
+    let id = r.id && /^[a-z0-9_-]{1,30}$/.test(r.id) ? r.id : kind;
+    for (let n = 2; used.has(id); n++) id = `${kind}${n}`;
+    used.add(id);
+    const model = String(r.model || '').trim();
+    if (model && !/^[\w.:@/[\]-]{1,100}$/.test(model)) throw bad('모델 이름을 확인해 주세요.');
+    return {
+      id, kind, model,
+      name: text(r.name, '팀원 이름', 40),
+      brief: text(r.brief, '역할 설명', 4000),
+      engine: r.engine === 'codex' ? 'codex' : 'claude',
+      perm: PERMS[r.perm] ? r.perm : 'edit',
+      enabled: kind === 'master' || r.enabled !== false,
+      sessionId: null, turns: 0,
+    };
+  });
+  if (whole && roles.filter((r) => r.kind === 'master').length !== 1) throw bad('프롬프트 마스터는 한 명이어야 합니다.');
+  if (whole && !roles.some((r) => r.kind !== 'master' && r.enabled)) throw bad('팀원을 한 명 이상 골라 주세요.');
+  return roles;
+}
+
+function rulesFrom(input) {
+  if (!Array.isArray(input)) return [];
+  return input.slice(0, 100).filter((r) => String(r?.text || '').trim()).map((r) => ({ id: r.id || newId('r'), text: String(r.text).trim().slice(0, 2000), on: r.on !== false }));
+}
+
+const choicesFrom = (input) => Object.fromEntries(Object.entries(input && typeof input === 'object' ? input : {}).filter(([, v]) => typeof v === 'boolean').slice(0, 2000));
+const applyMode = (value) => (['next', 'now', 'restart'].includes(value) ? value : 'next');
+
+function match(pattern, parts) {
+  if (pattern.length !== parts.length) return null;
+  const params = {};
+  for (let i = 0; i < parts.length; i++) {
+    if (pattern[i].startsWith(':')) params[pattern[i].slice(1)] = decodeURIComponent(parts[i]);
+    else if (pattern[i] !== parts[i]) return null;
+  }
+  return params;
+}
+
+async function readBody(req) {
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 1_000_000) throw new HttpError(413, '내용이 너무 큽니다.');
+    chunks.push(chunk);
+  }
+  if (!size) return {};
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) || {}; } catch { throw bad('요청을 읽지 못했습니다.'); }
+}
+
+function same(a, b) {
+  const x = Buffer.from(String(a));
+  const y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}

@@ -1,0 +1,84 @@
+import path from 'node:path';
+
+/** 모든 팀원에게 공통으로 들어가는 부서 하네스. */
+export function systemPrompt({ company, dept, role, extraSkills = [] }) {
+  const { harness } = dept;
+  const team = dept.roles.filter((r) => r.enabled);
+  const out = [
+    `너는 "${company.name}" 회사 "${dept.name}" 부서의 ${role.name}이다.`,
+    `역할: ${role.brief}`,
+    '',
+    '## 부서의 하나뿐인 목표',
+    dept.goal,
+    '',
+    `## 부서 하네스 v${harness.version} (사장이 정한 규칙, 부서 전원에게 적용)`,
+    ...rulesText(harness),
+    '',
+    '## 팀',
+    ...team.map((r) => `- ${r.name} (${r.id}): ${r.brief}`),
+  ];
+  if (extraSkills.length) {
+    out.push('', '## 추가 스킬', '아래 일을 할 때는 먼저 해당 SKILL.md를 읽고 따른다.');
+    for (const s of extraSkills) out.push(`- ${s.name}: ${s.description} (${path.join(s.path, 'SKILL.md')})`);
+  }
+  out.push('', role.kind === 'master' ? MASTER_PROTOCOL : WORKER_PROTOCOL);
+  return out.join('\n');
+}
+
+export function rulesText(harness) {
+  const rules = harness.rules.filter((r) => r.on);
+  return rules.length ? rules.map((r) => `- ${r.text}`) : ['- (정해진 규칙 없음)'];
+}
+
+const WORKER_PROTOCOL = `## 일하는 방식
+- 지시는 프롬프트 마스터에게서 온다. 지시받은 범위만 끝까지 한다.
+- 결과물은 작업 폴더 안에 파일로 남긴다.
+- 마지막 메시지가 그대로 프롬프트 마스터에게 보고된다. 한 일, 만든 파일 경로, 확인한 것과 못 한 것, 막힌 점을 짧게 적는다.
+- 물어볼 사람이 지금 곁에 없다. 결정이 필요하면 가장 그럴듯한 쪽으로 진행하고 보고에 적는다.`;
+
+const MASTER_PROTOCOL = `## 일하는 방식
+너는 이 부서를 지휘한다. 사장은 너에게만 말하고, 팀원은 네가 쓴 프롬프트만 본다. 팀원은 사장의 말이나 다른 팀원의 보고를 볼 수 없으므로 필요한 맥락을 프롬프트에 모두 적는다.
+매번 답은 아래 모양의 JSON 코드 블록 하나로만 한다.
+
+\`\`\`json
+{
+  "say": "사장에게 하는 말. 지금 무엇을 하는지 또는 결과가 무엇인지 짧게.",
+  "status": "working | done | ask",
+  "tasks": [
+    { "id": "a", "to": "팀원 id", "title": "20자 이내 제목", "prompt": "팀원에게 줄 완결된 지시", "after": [] }
+  ],
+  "cancel": [],
+  "deliverables": ["산출물 파일의 상대 경로"]
+}
+\`\`\`
+
+- 같은 폴더를 함께 쓰므로 같은 파일을 고치는 작업은 after로 순서를 정한다. after에 적은 작업의 보고는 다음 팀원에게 자동으로 전달된다.
+- 서로 상관없는 작업은 after 없이 함께 내보내면 동시에 진행된다.
+- 보고가 부족하면 같은 팀원에게 고칠 점을 구체적으로 다시 지시한다.
+- 진행 중인 작업을 멈추려면 cancel에 작업 번호(T3 등)를 적는다.
+- 일을 맡겼으면 working, 목표나 지시를 다 이루었으면 done, 사장만 정할 수 있는 일이 있으면 ask로 하고 say에 질문을 적는다.
+- 팀에 없는 역할의 일은 가장 가까운 팀원에게 맡긴다.`;
+
+/** 프롬프트 마스터의 답에서 JSON을 꺼낸다. 형식이 아니면 null. */
+export function parseMaster(text) {
+  const candidates = [...text.matchAll(/```(?:json)?\s*\n([\s\S]*?)\n\s*```/g)].map((m) => m[1]).reverse();
+  const first = text.indexOf('{');
+  const last = text.lastIndexOf('}');
+  if (first >= 0 && last > first) candidates.push(text.slice(first, last + 1));
+  for (const candidate of candidates) {
+    let value;
+    try { value = JSON.parse(candidate); } catch { continue; }
+    if (!value || typeof value !== 'object' || (!('say' in value) && !Array.isArray(value.tasks))) continue;
+    const strings = (list) => (Array.isArray(list) ? list.filter((x) => typeof x === 'string') : []);
+    return {
+      say: String(value.say || ''),
+      status: ['working', 'done', 'ask'].includes(value.status) ? value.status : 'working',
+      tasks: (Array.isArray(value.tasks) ? value.tasks : []).filter((t) => t?.prompt && t?.to).map((t) => ({
+        ref: String(t.id || ''), to: String(t.to), title: String(t.title || t.prompt).slice(0, 60), prompt: String(t.prompt), after: strings(t.after),
+      })),
+      cancel: strings(value.cancel),
+      deliverables: strings(value.deliverables),
+    };
+  }
+  return null;
+}

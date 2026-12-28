@@ -1,0 +1,14 @@
+{
+  "name": "meow",
+  "version": "0.1.0",
+  "private": true,
+  "description": "herdr 스페이스를 회사로, 탭을 부서로 운영하는 웹 모듈",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "bin": { "meow": "bin/meow.mjs" },
+  "scripts": {
+    "start": "node bin/meow.mjs start",
+    "dev": "node bin/meow.mjs run",
+    "test": "node --test test/*.test.mjs"
+  }
+}

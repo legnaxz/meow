@@ -1,0 +1,85 @@
+/** h('div.name', { onclick, title }, ...children). 문자열은 항상 텍스트로 들어간다. */
+export function h(spec, props, ...children) {
+  const [tag, ...classes] = spec.split('.');
+  const node = document.createElement(tag || 'div');
+  if (classes.length) node.className = classes.join(' ');
+  if (props && (typeof props !== 'object' || props instanceof Node || Array.isArray(props))) { children.unshift(props); props = null; }
+  for (const [key, value] of Object.entries(props || {})) {
+    if (value === undefined || value === null) continue;
+    if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+    else if (key in node && key !== 'list') node[key] = value;
+    else if (value !== false) node.setAttribute(key, value === true ? '' : value);
+  }
+  node.append(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
+  return node;
+}
+
+export async function api(method, url, body) {
+  const res = await fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `요청이 실패했습니다 (${res.status}).`);
+  return data;
+}
+
+let toastTimer;
+export function toast(message) {
+  const box = document.getElementById('toast');
+  // showModal로 연 창 위에도 보이도록 가장 위 창 안으로 옮긴다.
+  ([...document.querySelectorAll('dialog[open]')].pop() || document.body).append(box);
+  box.textContent = message;
+  box.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => box.classList.remove('on'), 4500);
+}
+
+/** 버튼 동작을 감싸 오류를 보여 주고 두 번 눌리지 않게 한다. */
+export const act = (fn) => async (event) => {
+  const button = event?.currentTarget;
+  if (button instanceof HTMLButtonElement) button.disabled = true;
+  try { await fn(event); } catch (error) { toast(error.message); }
+  finally { if (button instanceof HTMLButtonElement) button.disabled = false; }
+};
+
+export function modal(title, content, { wide = false } = {}) {
+  const box = h(`dialog${wide ? '.wide' : ''}`, { 'aria-label': title });
+  const close = () => { document.body.append(document.getElementById('toast')); box.close(); box.remove(); };
+  box.append(h('header', h('h2', title), h('button.icon', { onclick: close, 'aria-label': '닫기' }, '✕')), content(close));
+  box.addEventListener('cancel', (event) => { event.preventDefault(); close(); });
+  document.body.append(box);
+  box.showModal();
+  return box;
+}
+
+export function confirmBox(title, message, label, run) {
+  modal(title, (close) => h('div.body', h('p', message), h('div.actions', h('button', { onclick: close }, '취소'), h('button.primary', { onclick: act(async () => { await run(); close(); }) }, label))));
+}
+
+/** 보고서에 자주 나오는 마크다운만 그린다: 제목, 목록, 코드, 굵게. */
+export function rich(text) {
+  const out = h('div.rich');
+  const parts = String(text || '').split(/```[^\n]*\n([\s\S]*?)(?:```|$)/);
+  parts.forEach((part, i) => {
+    if (i % 2) { out.append(h('pre', part.replace(/\n$/, ''))); return; }
+    for (const line of part.split('\n')) {
+      if (!line.trim()) continue;
+      const heading = /^#{1,6}\s+(.*)/.exec(line);
+      const item = /^(\s*)(?:[-*]|\d+\.)\s+(.*)/.exec(line);
+      if (heading) out.append(h('h4', inline(heading[1])));
+      else if (item) out.append(h('div.li', { style: `margin-left:${Math.min(item[1].length, 8) * 6}px` }, inline(item[2])));
+      else out.append(h('p', inline(line)));
+    }
+  });
+  return out;
+}
+
+function inline(text) {
+  return text.split(/(`[^`]+`|\*\*[^*]+\*\*)/).map((s) => {
+    if (/^`.+`$/.test(s)) return h('code', s.slice(1, -1));
+    if (/^\*\*.+\*\*$/.test(s)) return h('b', s.slice(2, -2));
+    return s;
+  });
+}
+
+export const time = (at) => (at ? new Date(at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false }) : '');
+export const STATUS = { queued: '대기', running: '진행 중', done: '완료', failed: '실패', cancelled: '취소' };
+export const DEPT_STATUS = { idle: '대기', running: '진행 중', waiting: '사장 답 필요', done: '완료', paused: '멈춤' };
