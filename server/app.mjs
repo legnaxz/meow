@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { expandHome, loadConfig, loginPath } from './config.mjs';
 import { ENGINE_IDS, Engines } from './engines.mjs';
+import * as folders from './folders.mjs';
 import { Herdr } from './herdr.mjs';
 import { Orchestrator } from './orchestrator.mjs';
 import { PERMS, ROLE_PRESETS, RULE_PRESETS } from './roles.mjs';
@@ -234,8 +235,18 @@ export async function startApp(overrides = {}) {
       orchestrator.restartRole(dept, role);
     },
 
+    'GET /api/folders': (_, __, query) => folders.browse(query.get('path') ? absolute(query.get('path')) : '', { hidden: query.has('hidden') }),
+    'GET /api/folders/search': (_, __, query) => folders.search(String(query.get('q') || '').slice(0, 200), query.get('root') ? absolute(query.get('root')) : ''),
+    'GET /api/folders/places': () => folders.places([
+      ...store.companies.map((c) => ({ label: c.name, path: c.cwd })),
+      ...[...store.depts.values()].filter((d) => d.cwd).map((d) => ({ label: d.name, path: d.cwd })),
+    ]),
+    'POST /api/folders': async (_, body) => {
+      try { return { path: await folders.create(absolute(body.parent), body.name) }; } catch (error) { throw bad(error.message); }
+    },
+
     'GET /api/skills': (_, __, query) => {
-      const cwd = query.get('dept') ? cwdOf(deptOf(query.get('dept'))) : companyOf(query.get('company')).cwd;
+      const cwd = query.get('dept') ? cwdOf(deptOf(query.get('dept'))) : query.get('cwd') ? absolute(query.get('cwd')) : companyOf(query.get('company')).cwd;
       return listSkills(cwd).map(({ key, name, description, sourceLabel, defaultOn }) => ({ key, name, description, sourceLabel, defaultOn }));
     },
 
@@ -345,9 +356,14 @@ function text(value, label, max) {
   return clean;
 }
 
-function folder(value, create = false) {
+function absolute(value) {
   const dir = expandHome(value);
   if (!path.isAbsolute(dir)) throw bad('폴더는 /나 ~로 시작하는 전체 경로로 적어 주세요.');
+  return dir;
+}
+
+function folder(value, create = false) {
+  const dir = absolute(value);
   if (create) fs.mkdirSync(dir, { recursive: true });
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw bad(`폴더가 없습니다: ${dir}`);
   return path.resolve(dir);

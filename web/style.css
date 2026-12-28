@@ -183,6 +183,34 @@ dialog.wide { width: min(940px, calc(100vw - 32px)); }
 dialog::backdrop { background: rgb(0 0 0 / .55); }
 dialog > header { display: flex; justify-content: space-between; align-items: center; padding: 16px 12px 16px 24px; }
 dialog .body { padding: 4px 24px 24px; }
+.pick { display: flex; gap: 8px; margin-top: 6px; }
+.pick input { flex: 1; min-width: 0; font-weight: 400; }
+.pick button { flex: none; }
+.finder { display: flex; flex-direction: column; height: min(620px, calc(100dvh - 130px)); }
+.finder .body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding-bottom: 10px; }
+.places, .crumbs { display: flex; gap: 6px; overflow-x: auto; flex: none; }
+.places button { flex: none; padding: 4px 11px; font-size: 13.5px; }
+.places .used { border-color: var(--fg); }
+.crumbs { gap: 0; }
+.crumbs button { flex: none; border: 0; padding: 2px 4px; }
+.crumbs button + button::before { content: '/'; margin-right: 8px; color: var(--mute); }
+.crumbs [aria-current] { font-weight: 650; }
+.folders { flex: 1; min-height: 120px; overflow: auto; border: .8px solid var(--fg); border-radius: 9px; }
+.folder { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0; border-bottom: .8px solid var(--line); border-radius: 0; padding: 9px 14px; }
+.folder:hover { background: var(--soft); }
+.folder:focus-visible { outline-offset: -3px; }
+.folder b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.folder i { flex: none; font-style: normal; font-size: 11px; line-height: 15px; padding: 0 4px; border: 1px solid var(--fg); }
+.folder small { margin-left: auto; min-width: 30%; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder.up { color: var(--mute); }
+.finder .under { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding: 0 24px 14px; }
+.make { display: flex; gap: 8px; }
+.make input, .make button { padding: 5px 11px; min-width: 0; }
+.make button { flex: none; }
+input[type=search]::-webkit-search-cancel-button { display: none; }
+.finder > .actions { flex-wrap: nowrap; align-items: center; padding: 14px 24px; margin: 0; border-top: 1px solid var(--line); }
+.finder > .actions p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.finder > .actions button { flex: none; }
 .wizard { display: flex; flex-direction: column; height: min(680px, calc(100dvh - 130px)); }
 .wizard .body { flex: 1; overflow: auto; padding-top: 20px; }
 .wizard > .actions { padding: 14px 24px; margin: 0; border-top: 1px solid var(--line); }

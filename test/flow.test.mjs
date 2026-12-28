@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startApp } from '../server/app.mjs';
 import { Engines, agyPlan, claudePlan, codexPlan, parseAgy, parseCodex, parseCodexModels } from '../server/engines.mjs';
+import { browse, places, search } from '../server/folders.mjs';
 import { parseMaster } from '../server/harness.mjs';
 import { ROLE_PRESETS } from '../server/roles.mjs';
 import { listSkills } from '../server/skills.mjs';
@@ -199,6 +200,38 @@ test('agy 팀원과 모델, effort, 속도', async (t) => {
     { id: 'gemini-4-neon', label: 'Gemini Neon', efforts: ['low', 'xhigh'], fast: false },
     { id: 'gemini-pro-orchestrator', label: 'Orchestrator', efforts: [], fast: false },
   ]);
+});
+
+test('작업 폴더 탐색, 검색, 만들기', async (t) => {
+  const { dir, call, cwd } = await setup(t);
+  const home = path.join(dir, 'home');
+  const add = (p) => fs.mkdirSync(path.join(home, p), { recursive: true });
+  ['고양이 상점/.git', '.secret', 'dev/shop/node_modules/shop-lib', 'dev/Shop-Admin', 'Library/shop', 'Documents/.git'].forEach(add);
+  add('작업/고양이'.normalize('NFD'));
+  fs.writeFileSync(path.join(home, 'shop.txt'), '');
+  fs.symlinkSync(cwd, path.join(home, 'link'));
+
+  const top = await browse(home, { home });
+  assert.deepEqual(top.entries.map((e) => e.name).sort(), ['Documents', 'Library', 'dev', 'link', '고양이 상점', '작업'].sort());
+  assert.equal(top.entries.find((e) => e.name === '고양이 상점').git, true);
+  assert.equal(top.entries.find((e) => e.name === 'Documents').git, false, '허락이 필요한 폴더는 미리 열지 않는다');
+  assert.ok((await browse(home, { home, hidden: true })).entries.some((e) => e.name === '.secret'));
+  assert.equal((await browse(path.join(home, 'dev/없는/폴더'), { home })).path, path.join(home, 'dev'));
+
+  assert.deepEqual((await search('SHOP', home, { home })).entries.map((e) => path.relative(home, e.path)), ['dev/shop', 'dev/Shop-Admin']);
+  assert.equal((await search('고양이', home, { home })).entries.length, 2, '풀어 쓴 한글 이름도 찾는다');
+  assert.equal((await search('shop', home, { home, limit: 1 })).cut, true);
+  assert.deepEqual(places([{ label: '회사', path: cwd }, { label: '부서', path: cwd }, { label: '없음', path: null }], home).map((p) => p.label), ['홈', '회사', 'Documents', 'dev']);
+
+  const made = await call('POST', '/api/folders', { parent: home, name: '새 폴더' });
+  assert.equal(made.data.path, path.join(home, '새 폴더'));
+  for (const name of ['새 폴더', '../밖', '..', '']) assert.equal((await call('POST', '/api/folders', { parent: home, name })).status, 400);
+  assert.equal((await call('GET', `/api/folders?path=${encodeURIComponent('dev')}`)).status, 400);
+  assert.equal((await call('GET', `/api/folders?path=${encodeURIComponent(home)}`, null, { authorization: '' })).status, 401);
+  assert.equal((await call('GET', `/api/folders/search?q=admin&root=${encodeURIComponent(home)}`)).data.entries[0].name, 'Shop-Admin');
+  fs.mkdirSync(path.join(home, 'dev/shop/.claude/skills/only-here'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'dev/shop/.claude/skills/only-here/SKILL.md'), '---\nname: only-here\ndescription: x\n---\n');
+  assert.ok((await call('GET', `/api/skills?cwd=${encodeURIComponent(path.join(home, 'dev/shop'))}`)).data.some((s) => s.name === 'only-here'));
 });
 
 test('접속 토큰, 다른 사이트, 다른 주소를 막는다', async (t) => {

@@ -1,20 +1,22 @@
 import { act, api, h, modal } from './dom.js';
+import { folderField } from './folders.js';
 
 const STEPS = ['목표', '팀', '하네스', '스킬'];
 
 export function openCompany({ herdr, done }) {
   modal('새 회사', (close) => {
     const name = h('input', { required: true, maxLength: 80, placeholder: '예: 고양이 상점' });
-    const cwd = h('input', { required: true, placeholder: '~/projects/shop', spellcheck: false });
+    // 이름을 아직 안 적었으면 고른 폴더 이름을 넣어 준다.
+    const cwd = folderField({ required: true, placeholder: '~/projects/shop', onchange: (path, picked) => { if (picked && !name.value.trim()) name.value = path.split('/').pop().normalize('NFC').slice(0, 80); } });
     const make = h('input', { type: 'checkbox', checked: true });
     const submit = h('button.primary', '회사 만들기');
     return h('form.body', {
       onsubmit: async (event) => {
         event.preventDefault();
-        await act(async () => { const r = await api('POST', '/api/companies', { name: name.value, cwd: cwd.value, createFolder: make.checked }); close(); done(r.id); })({ currentTarget: submit });
+        await act(async () => { const r = await api('POST', '/api/companies', { name: name.value, cwd: cwd.input.value, createFolder: make.checked }); close(); done(r.id); })({ currentTarget: submit });
       },
     },
-    h('label', '회사 이름', name), h('label', '작업 폴더', cwd), h('label.check', make, '폴더가 없으면 만들기'),
+    h('label', '회사 이름', name), h('label', '작업 폴더', cwd.node), h('label.check', make, '폴더가 없으면 만들기'),
     h('p.hint', herdr ? 'herdr에도 같은 이름의 스페이스가 생깁니다.' : 'herdr와 연결되어 있지 않아 이 화면에만 만들어집니다.'),
     h('div.actions', submit));
   });
@@ -66,7 +68,7 @@ export function openWizard({ state, company, tab, done }) {
     const goal = () => [
       h('label', '부서 이름', h('input', { ...bind(draft, 'name'), maxLength: 80, placeholder: '예: 출시 TF' })),
       h('label', '이 부서의 목표 하나', h('textarea', { ...bind(draft, 'goal'), rows: 5, placeholder: '무엇이 되면 끝인지 적어 주세요.' })),
-      h('label', '작업 폴더', h('input', { ...bind(draft, 'cwd'), placeholder: `${company.cwd} (회사 폴더)`, spellcheck: false })),
+      h('label', '작업 폴더', folderField({ value: draft.cwd, placeholder: `${company.cwd || '~'} (회사 폴더)`, start: company.cwd, onchange: (path) => { draft.cwd = path; skills = null; } }).node),
       h('p.hint', '비워 두면 회사 폴더를 함께 씁니다. 다른 부서와 같은 파일을 고칠 수 있다면 폴더를 나누세요.'),
     ];
 
@@ -95,7 +97,7 @@ export function openWizard({ state, company, tab, done }) {
       const list = h('div', '스킬을 찾는 중입니다.');
       const fill = () => list.replaceChildren(skillPicker(skills, draft.skills));
       if (skills) fill();
-      else api('GET', `/api/skills?company=${company.id}`).then((r) => { skills = r; fill(); }, (e) => { list.textContent = e.message; });
+      else api('GET', `/api/skills?company=${company.id}&cwd=${encodeURIComponent(draft.cwd.trim())}`).then((r) => { skills = r; fill(); }, (e) => { list.textContent = e.message; });
       return [
         h('label.check', h('input', { type: 'checkbox', checked: draft.start, onchange: (e) => { draft.start = e.target.checked; show(); } }), '만들자마자 목표를 프롬프트 마스터에게 전달'),
         list,
