@@ -127,6 +127,7 @@ export function openWizard({ state, company, tab, done }) {
 export function roleControls(state, r, changed = () => {}, { perm = true, engine: choose = true } = {}) {
   const box = h('div.controls');
   let typing = false;
+  let naming = false;
   const field = (label, control) => h('label.field', h('span', label), control);
   const select = (key, options, label, after = () => {}) => h('select', {
     'aria-label': `${r.name} ${label}`, disabled: options.length < 2,
@@ -149,9 +150,24 @@ export function roleControls(state, r, changed = () => {}, { perm = true, engine
       field('effort', select('effort', [['', '기본값'], ...efforts.map((e) => [e, e])], 'effort')),
       field('속도', select('speed', [['', engine.speeds.length ? '기본값' : '옵션 없음'], ...speeds.map((s) => [s, { standard: '표준', fast: '빠르게' }[s]])], '속도')),
       ...(perm ? [field('권한', select('perm', Object.entries(state.presets.perms), '권한'))] : []),
+      ...(r.kind === 'researcher' ? browserFields(engine) : []),
       ...(engine.problem ? [h('p.hint', engine.problem)] : []),
       ...(r.speed === 'fast' || (!engine.speeds.length && r.model) ? [h('p.hint', engine.speedNote)] : []));
     if (typing) typed.focus();
+  };
+  // 리서처만 외부 브라우저를 쓴다. 쓰지 않음이면 웹 검색만 한다.
+  const browserFields = (engine) => {
+    if (engine.id === 'agy') return [h('p.hint', '외부 브라우저는 Claude Code와 Codex에서만 붙일 수 있습니다. agy는 웹 검색만 씁니다.')];
+    const { ok, profiles } = state.aside;
+    const custom = naming || (r.browser && !profiles.some((p) => p.id === r.browser));
+    const typed = h('input', { value: r.browser || '', placeholder: '프로필 번호', 'aria-label': `${r.name} Aside 프로필 번호`, spellcheck: false, onchange: (e) => { r.browser = e.target.value.trim(); naming = false; draw(); changed(); } });
+    return [
+      field('외부 브라우저', custom
+        ? h('span.typed', typed, h('button.icon', { 'aria-label': '프로필 목록으로', onclick: () => { r.browser = ''; naming = false; draw(); changed(); } }, '✕'))
+        : select('browser', [['', '쓰지 않음'], ...profiles.map((p) => [p.id, `Aside ${p.label}`]), ['\u0000', '직접 입력']], '외부 브라우저', (v) => { naming = v === '\u0000'; })),
+      h('p.hint', ok ? '' : 'Aside CLI를 찾지 못했습니다. ', h('a', { href: 'https://docs.aside.com/help/developers', target: '_blank', rel: 'noreferrer' }, 'Aside 설치 안내'),
+        '. 평소 쓰는 프로필 대신 리서치용 프로필을 새로 만들고, 조사에 필요한 사이트만 로그인하세요. 리서처는 그 프로필로 페이지를 읽기만 합니다.'),
+    ];
   };
   draw();
   return box;

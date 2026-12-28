@@ -279,7 +279,7 @@ function session() {
         r.kind !== 'master' && h('label.check', h('input', { type: 'checkbox', checked: r.enabled, onchange: (e) => { ui.role.enabled = e.target.checked; } }), '팀에 포함'),
         h('p.hint', '다음 턴부터 적용됩니다. 엔진이나 폴더를 바꾸면 새 세션으로 시작합니다.'),
         h('div.actions', h('button', { onclick: () => { ui.role = null; drawMain(); } }, '취소'), h('button.primary', {
-          onclick: act(async () => { const { name, brief, engine, model, effort, speed, perm, enabled, cwd } = ui.role; await api('POST', `/api/depts/${dept.id}/roles/${r.id}`, { name, brief, engine, model, effort, speed, perm, enabled, cwd }); ui.role = null; await loadDept(); }),
+          onclick: act(async () => { const { name, brief, engine, model, effort, speed, perm, enabled, cwd, browser } = ui.role; await api('POST', `/api/depts/${dept.id}/roles/${r.id}`, { name, brief, engine, model, effort, speed, perm, enabled, cwd, browser }); ui.role = null; await loadDept(); }),
         }, '저장')));
       view.panel.replaceChildren(box);
     };
@@ -289,13 +289,22 @@ function session() {
       h('div.line', h('b', r.name), h('em', r.busy ? '진행 중' : r.enabled ? '쉬는 중' : '빠짐')),
       h('p', r.brief),
       h('dl', row('세션', h('span.mono', r.sessionId || '아직 없음')), row('작업 폴더', h('span.mono', r.cwd || dept.cwd)), row('엔진', engineOf(r).label), row('모델', r.model || (r.activeModel ? `기본값 (${r.activeModel})` : '기본값')), row('effort', r.effort || '기본값'), row('속도', { standard: '표준', fast: '빠르게' }[r.speed] || (engineOf(r).speeds.length ? '기본값' : '옵션 없음')), row('권한', state.presets.perms[r.perm]),
+        r.kind === 'researcher' && row('외부 브라우저', !r.browser ? '쓰지 않음' : r.engine === 'agy' ? 'agy에서는 쓸 수 없음' : `Aside ${state.aside.profiles.find((p) => p.id === r.browser)?.label || r.browser}`),
         row('하네스', r.harnessSeen ? `v${r.harnessSeen}${r.harnessSeen !== dept.harness.version ? ` (다음 턴에 v${dept.harness.version})` : ''}` : `다음 턴에 v${dept.harness.version}`), row('턴', String(r.turns || 0)),
         loaded && row('불러온 스킬', h('details', h('summary', `${r.loadedSkills.length}개`), r.loadedSkills.join(', ')))),
       h('div.actions',
         r.sessionId && h('button', { onclick: act(async () => { await navigator.clipboard.writeText({ claude: 'claude --resume', codex: 'codex resume', agy: 'agy --conversation' }[r.engine] + ` ${r.sessionId}`); toast('터미널에서 이어 볼 명령을 복사했습니다.'); }) }, '이어 보기 명령 복사'),
         h('button', { onclick: act(async () => { await api('POST', `/api/depts/${dept.id}/roles/${r.id}/restart`); toast(`${r.name}은(는) 새 세션으로 시작합니다.`); }) }, '세션 재시작'),
         h('button', { onclick: edit }, '고치기')));
-  }), ...more];
+  }), ...more, !picked && addRoles()];
+}
+
+/** 이미 만든 부서에 아직 없는 기본 팀원을 더한다. */
+function addRoles() {
+  const missing = state.presets.roles.filter((p) => !p.required && !dept.roles.some((r) => r.kind === p.kind));
+  return missing.length > 0 && h('div.entry', h('b', '팀원 추가'), h('p.hint', '프롬프트 마스터의 다음 턴부터 일을 맡길 수 있습니다.'), h('div.actions', missing.map((p) => h('button', {
+    onclick: act(async () => { const { id } = await api('POST', `/api/depts/${dept.id}/roles`, { preset: p.kind }); ui.selected = { node: id }; await loadDept(); }),
+  }, p.name))));
 }
 
 function applyBar(save) {

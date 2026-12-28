@@ -12,6 +12,9 @@ import { parseMaster } from '../server/harness.mjs';
 import { ROLE_PRESETS } from '../server/roles.mjs';
 import { fakeHerdr } from './fake-herdr.mjs';
 import { listSkills } from '../server/skills.mjs';
+import { parseProfiles } from '../server/aside.mjs';
+import { systemPrompt } from '../server/harness.mjs';
+import { spawn } from 'node:child_process';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -25,6 +28,7 @@ async function setup(t, { delay = 10, herdr = false } = {}) {
   fs.mkdirSync(cwd);
   fs.symlinkSync(path.join(here, 'fake-claude.mjs'), path.join(bin, 'claude'));
   fs.symlinkSync(path.join(here, 'fake-agy.mjs'), path.join(bin, 'agy'));
+  fs.symlinkSync(path.join(here, 'fake-aside.mjs'), path.join(bin, 'aside'));
   const engines = new Engines({ PATH: `${bin}:${path.dirname(process.execPath)}`, stateDir: dir });
   Object.assign(engines.env, { FAKE_LOG: path.join(dir, 'log'), FAKE_DELAY: String(delay), CLAUDE_CONFIG_DIR: path.join(dir, 'claude') });
   const options = { stateDir: dir, port: 0, herdrSocket: path.join(dir, 'none.sock'), token: 'a'.repeat(48), engines };
@@ -59,7 +63,7 @@ test('지시 하나가 마스터, 팀원, 검토를 거쳐 끝난다', async (t)
   const [plan, , ui, code] = tasks(d);
   assert.ok(ui.startedAt >= plan.endedAt, '디자인은 기획이 끝난 뒤 시작');
   assert.match(code.sent, /디자인의 보고 T3 · 완료/);
-  assert.equal(new Set(d.roles.map((r) => r.sessionId)).size, 6, '팀원마다 세션이 따로');
+  assert.equal(new Set(d.roles.map((r) => r.sessionId)).size, 7, '팀원마다 세션이 따로');
   assert.deepEqual(code.files, ['index.html']);
   assert.deepEqual(d.deliverables, ['index.html']);
   const file = await s.call('GET', `/api/depts/${id}/file?path=index.html`);
@@ -298,7 +302,7 @@ test('스페이스 보관, 검증, 되살리기, 일부 탭 옮기기', async (t
 
   // 세션 하나는 지워지고, 하나는 잘리고, 하나는 보관 뒤에 이어졌다
   const find = (s) => fs.readdirSync(path.join(dir, 'claude/projects'), { recursive: true }).map((f) => path.join(dir, 'claude/projects', f)).find((f) => f.endsWith(`${s}.jsonl`));
-  const [gone, cut, more] = sessions.map(find);
+  const [gone, cut, more] = sessions.filter(Boolean).map(find); // 일이 없던 리서처는 세션이 없다
   const original = fs.readFileSync(gone, 'utf8');
   fs.rmSync(gone);
   fs.writeFileSync(cut, '');
@@ -442,4 +446,78 @@ test('마스터 답과 CLI 출력 해석', () => {
   for (const e of [{ type: 'thread.started', thread_id: 'x' }, { type: 'item.completed', item: { type: 'file_change', changes: [{ path: 'a.txt' }] } }, { type: 'item.completed', item: { type: 'agent_message', text: '끝' } }, { type: 'turn.completed' }]) parseCodex(e, state, (x) => seen.push(x.type));
   assert.equal(state.text, '끝');
   assert.deepEqual(seen, ['session', 'activity', 'file', 'activity']);
+});
+
+test('리서처는 고른 프로필로 읽기만 하는 브라우저를 쓴다', async (t) => {
+  const s = await setup(t);
+  await s.call('POST', '/api/engines');
+  assert.deepEqual((await s.call('GET', '/api/state')).data.aside, { ok: true, profiles: [{ id: 'p1', label: '평소' }, { id: 'p2', label: '리서치' }] });
+  const id = await s.dept({ roles: ROLE_PRESETS.filter((r) => r.kind !== 'researcher').map((r) => ({ ...r, engine: 'claude' })) });
+  assert.equal((await s.call('POST', `/api/depts/${id}/roles`, { preset: 'researcher' })).data.id, 'researcher');
+  assert.equal((await s.call('POST', `/api/depts/${id}/roles`, { preset: 'researcher' })).status, 400);
+  assert.equal((await s.call('POST', `/api/depts/${id}/roles`, { preset: 'master' })).status, 400);
+  assert.equal((await s.call('POST', `/api/depts/${id}/roles/researcher`, { browser: '--host' })).status, 400);
+  const ask = async (text) => {
+    await s.call('POST', `/api/depts/${id}/command`, { to: 'researcher', text });
+    await s.until(id, (x) => x.prompts.some((p) => p.text === text && p.status === 'done'));
+    return s.log().findLast((l) => l.input.includes(text));
+  };
+  const off = await ask('웹 검색만');
+  assert.ok(!off.args.includes('--mcp-config'));
+  assert.match(off.system, /외부 브라우저는 연결되어 있지 않다/);
+  await s.call('POST', `/api/depts/${id}/roles/researcher`, { browser: 'p2' });
+  await s.call('POST', `/api/depts/${id}/roles/coder`, { browser: 'p2' });
+  const on = await ask('브라우저까지');
+  const { command, args } = JSON.parse(on.args[on.args.indexOf('--mcp-config') + 1]).mcpServers.meow_browser;
+  assert.deepEqual(args.slice(1), [path.join(s.dir, 'bin/aside'), 'p2']);
+  assert.match(on.args[on.args.indexOf('--allowedTools') + 1], /mcp__meow_browser__read_page/);
+  assert.equal(on.args[on.args.indexOf('--disallowedTools') + 1], 'Bash');
+  assert.equal((await s.call('GET', `/api/depts/${id}`)).data.roles.find((r) => r.id === 'coder').browser, '');
+
+  const log = path.join(s.dir, 'aside-log');
+  const rpc = (requests) => new Promise((resolve) => {
+    const child = spawn(command, args, { env: { ...process.env, FAKE_ASIDE_LOG: log }, stdio: ['pipe', 'pipe', 'inherit'] });
+    const replies = [];
+    let buffer = '';
+    child.stdout.on('data', (chunk) => {
+      buffer += chunk;
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      replies.push(...lines.map((l) => JSON.parse(l)));
+      if (replies.length === requests.length) { child.stdin.end(); resolve(replies.sort((a, b) => a.id - b.id)); }
+    });
+    requests.forEach((r, i) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: i, ...r })}\n`));
+  });
+  const read = (url, extra) => ({ method: 'tools/call', params: { name: 'read_page', arguments: { url, ...extra } } });
+  const blocked = ['file:///etc/passwd', 'http://localhost:4777/', 'http://127.1/', 'http://[::1]/', 'http://192.168.0.1/', 'http://2130706433/', 'javascript:alert(1)', 'https://me:pw@example.com/'];
+  const [hello, list, page, next, moved, other, ...no] = await rpc([
+    { method: 'initialize', params: { protocolVersion: '2025-06-18' } }, { method: 'tools/list' },
+    read('https://example.com/"+process.exit()+"'), read('https://example.com/a', { offset: 20000 }), read('https://example.com/moved'),
+    { method: 'tools/call', params: { name: 'exec', arguments: {} } }, ...blocked.map((u) => read(u)),
+  ]);
+  assert.equal(hello.result.serverInfo.name, 'meow-browser');
+  assert.deepEqual(list.result.tools.map((x) => x.name), ['read_page']);
+  assert.match(page.result.content[0].text, /글자: 0~20000 \/ 25000 \(이어 읽으려면 offset 20000\)[\s\S]*- 다음 글: https:\/\/example\.com\/next/);
+  assert.match(next.result.content[0].text, /글자: 20000~25000 \/ 25000\n/);
+  assert.ok(moved.result.isError && !moved.result.content[0].text.includes('가가'));
+  assert.ok(other.error);
+  assert.ok(no.length === blocked.length && no.every((r) => r.result.isError));
+  const calls = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(calls.length, 3, '막은 주소는 브라우저를 열지 않는다');
+  assert.ok(calls.every((c) => c[0] === '--profile' && c[1] === 'p2' && c[2] === 'repl'));
+});
+
+test('리서처의 Codex와 agy 인자, 프로필 목록 해석', () => {
+  const base = { dept: { harness: { skills: {} } }, cwd: '/tmp', text: '', skills: [], buildSystem: () => '', asideBin: '/x/aside', home: '/none' };
+  const role = { kind: 'researcher', perm: 'edit', browser: '리서치 "1"' };
+  const codex = codexPlan({ ...base, role }).args;
+  assert.ok(codex.includes('web_search="live"'));
+  assert.ok(codex.some((a) => a.startsWith('mcp_servers.meow_browser=') && a.includes('"리서치 \\"1\\""')));
+  assert.ok(!codexPlan({ ...base, role: { ...role, kind: 'coder' } }).args.some((a) => a.includes('mcp_servers')));
+  const agy = agyPlan({ ...base, role: { ...role, engine: 'agy' } }).args;
+  assert.ok(!agy.some((a) => a.includes('meow_browser')));
+  const system = systemPrompt({ company: { name: 'a', cwd: '/' }, dept: { name: 'b', goal: 'c', roles: [], harness: { version: 1, rules: [] } }, role: { ...role, engine: 'agy' } });
+  assert.match(system, /외부 브라우저는 연결되어 있지 않다/);
+  assert.deepEqual(parseProfiles('[{"profileId":"Default"}]'), [{ id: 'Default', label: 'Default' }]);
+  assert.deepEqual(parseProfiles('error: not logged in'), []);
 });

@@ -4,6 +4,10 @@ export const ROLE_PRESETS = [
     kind: 'master', name: '프롬프트 마스터', perm: 'read', required: true,
     brief: '사장의 지시를 해석해 팀원별 프롬프트로 쪼개고, 보고를 검토해 목표에 닿을 때까지 다음 지시를 내린다. 직접 만들지 않고 팀원에게 맡긴다.',
   },
+  {
+    kind: 'researcher', name: '리서처', perm: 'edit', browser: '',
+    brief: '팀이 결정하는 데 필요한 사실을 웹에서 찾아 확인하고, 출처와 날짜를 붙인 조사 문서로 남긴다. 기획이나 구현은 하지 않는다.',
+  },
   { kind: 'planner', name: '기획자', perm: 'edit', brief: '요구사항, 범위, 우선순위, 완료 기준을 문서로 정리한다. 모호한 점은 가정을 적어 두고 진행한다.' },
   { kind: 'marketing', name: '마케팅', perm: 'edit', brief: '대상 고객, 메시지, 카피, 출시 문구를 만든다. 확인하지 못한 수치나 후기는 지어내지 않는다.' },
   { kind: 'design', name: '디자인', perm: 'edit', brief: '화면 구조, 흐름, 스타일 기준을 정하고 구현할 수 있는 수준의 시안이나 명세로 남긴다.' },

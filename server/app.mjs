@@ -8,7 +8,8 @@ import { expandHome, loadConfig, loginPath } from './config.mjs';
 import { ENGINE_IDS, Engines } from './engines.mjs';
 import * as folders from './folders.mjs';
 import { Herdr } from './herdr.mjs';
-import { Orchestrator } from './orchestrator.mjs';
+import { Orchestrator, master } from './orchestrator.mjs';
+import { profileFrom } from './aside.mjs';
 import { PERMS, ROLE_PRESETS, RULE_PRESETS } from './roles.mjs';
 import { listSkills } from './skills.mjs';
 import { Store, newId } from './store.mjs';
@@ -101,6 +102,7 @@ export async function startApp(overrides = {}) {
     return {
       herdr: { connected: herdr.connected },
       engines: engines.list(),
+      aside: { ok: Boolean(engines.aside?.bin), profiles: engines.aside?.profiles || [] },
       presets: { roles: ROLE_PRESETS, rules: RULE_PRESETS, perms: PERMS },
       archives: archives.list(),
       companies: store.companies.map((c) => {
@@ -268,9 +270,19 @@ export async function startApp(overrides = {}) {
       return { id: (role && role.kind !== 'master' ? orchestrator.direct(dept, role, words) : orchestrator.command(dept, words)).id };
     },
 
-    // 부서 탭의 터미널에 열려 있는 세션을 팀원으로 더한다.
+    // 기본 팀원 하나를 더하거나, 부서 탭의 터미널에 열려 있는 세션을 팀원으로 가져온다.
     'POST /api/depts/:id/roles': async ({ id }, body) => {
       const dept = deptOf(id);
+      if (dept.roles.length >= 20) throw bad('팀원은 20명까지입니다.');
+      if (body.preset) {
+        const preset = ROLE_PRESETS.find((r) => r.kind === body.preset && !r.required);
+        if (!preset || dept.roles.some((r) => r.kind === preset.kind)) throw bad('더할 수 없는 팀원입니다.');
+        const free = dept.roles.some((r) => r.id === preset.kind) ? newId('m') : preset.kind;
+        const [added] = rolesFrom([{ ...preset, id: free, engine: master(dept).engine }], false);
+        dept.roles.push(added);
+        orchestrator.touch(dept);
+        return { id: added.id };
+      }
       const [role] = rolesFrom([{ ...body, kind: 'custom', id: newId('m') }], false);
       adopt(role, String(body.paneId), dept.herdrTabId);
       ownFolder(role, cwdOf(dept));
@@ -485,7 +497,7 @@ function folder(value, create = false) {
   return path.resolve(dir);
 }
 
-const pickRole = ({ name, brief, engine, model, effort, speed, perm, enabled, cwd }) => ({ name, brief, engine, model, effort, speed, perm, enabled, cwd });
+const pickRole = ({ name, brief, engine, model, effort, speed, perm, enabled, cwd, browser }) => ({ name, brief, engine, model, effort, speed, perm, enabled, cwd, browser });
 
 function rolesFrom(input, whole = true) {
   if (!Array.isArray(input) || input.length > 20) throw bad('팀 구성이 올바르지 않습니다.');
@@ -497,8 +509,10 @@ function rolesFrom(input, whole = true) {
     used.add(id);
     const model = String(r.model || '').trim();
     if (model && !/^[\w.:@/[\]-]{1,100}$/.test(model)) throw bad('모델 이름을 확인해 주세요.');
+    const browser = kind === 'researcher' ? profileFrom(r.browser) : '';
+    if (browser === null) throw bad('Aside 프로필을 확인해 주세요.');
     return {
-      id, kind, model,
+      id, kind, model, browser,
       name: text(r.name, '팀원 이름', 40),
       brief: text(r.brief, '역할 설명', 4000),
       engine: ENGINE_IDS.includes(r.engine) ? r.engine : 'claude',
