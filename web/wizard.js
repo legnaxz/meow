@@ -26,10 +26,11 @@ export function openWizard({ state, company, tab, done }) {
   const first = ready[0] || 'claude';
   const draft = {
     name: tab && !/^\d+$/.test(tab.label) ? tab.label : '', goal: '', cwd: '', start: true,
-    roles: state.presets.roles.map((r) => ({ ...r, id: r.kind, engine: first, model: '', enabled: true })),
+    roles: state.presets.roles.map((r) => ({ ...r, id: r.kind, engine: first, model: '', effort: '', speed: '', enabled: true })),
     rules: state.presets.rules.map((text) => ({ text, on: true })),
     skills: {},
   };
+  const every = { name: '전체', engine: first, model: '', effort: '', speed: '' };
   let step = 0;
   let skills = null;
 
@@ -48,12 +49,16 @@ export function openWizard({ state, company, tab, done }) {
           done(r.id);
         }),
       }, step < 3 ? '다음' : draft.start ? '만들고 시작' : '부서 만들기');
+      const at = box.dataset.step === String(step) ? box.querySelector('.body')?.scrollTop : 0;
+      const moved = box.dataset.step !== String(step);
+      box.dataset.step = step;
       box.replaceChildren(
         h('ol.steps', STEPS.map((s, i) => h(`li${i === step ? '.on' : i < step ? '.past' : ''}`, { 'aria-current': i === step ? 'step' : null }, `${i + 1} ${s}`))),
         h('div.body', page),
         h('div.actions', step > 0 && h('button', { onclick: () => { step -= 1; show(); } }, '이전'), nextButton),
       );
-      box.querySelector('input,textarea')?.focus();
+      if (moved) box.querySelector('.body input, .body textarea, .body select')?.focus();
+      box.querySelector('.body').scrollTop = at || 0;
     };
 
     const bind = (object, key) => ({ value: object[key], oninput: (e) => { object[key] = e.target.value; } });
@@ -66,15 +71,19 @@ export function openWizard({ state, company, tab, done }) {
     ];
 
     const team = () => [
-      !ready.length && h('p.warn', 'Claude Code나 Codex를 찾지 못했습니다. 부서는 만들 수 있지만 설치하고 로그인해야 일을 시작합니다.'),
+      !ready.length && h('p.warn', 'Claude Code, Codex, Antigravity를 찾지 못했습니다. 부서는 만들 수 있지만 설치하고 로그인해야 일을 시작합니다.'),
+      h('div.role.every', h('b', '모두 한 번에'), roleControls(state, every, () => {
+        for (const r of draft.roles) { const { engine, model, effort, speed } = every; Object.assign(r, { engine, model, effort, speed }); }
+        show();
+      }, { perm: false })),
       draft.roles.map((r) => roleRow(r)),
-      h('button', { onclick: () => { draft.roles.push({ kind: 'custom', id: `custom${Date.now() % 1e6}`, name: '새 팀원', brief: '맡을 일을 적어 주세요.', perm: 'edit', engine: first, model: '', enabled: true }); show(); } }, '팀원 추가'),
+      h('p.hint', '기본값으로 두면 각 CLI에 설정된 모델과 effort를 그대로 씁니다.'),
+      h('button', { onclick: () => { draft.roles.push({ kind: 'custom', id: `custom${Date.now() % 1e6}`, name: '새 팀원', brief: '맡을 일을 적어 주세요.', perm: 'edit', engine: first, model: '', effort: '', speed: '', enabled: true }); show(); } }, '팀원 추가'),
     ];
 
     const roleRow = (r) => h(`fieldset.role${r.enabled ? '' : '.off'}`,
-      h('div.line',
-        h('label.check', h('input', { type: 'checkbox', checked: r.enabled, disabled: r.required, onchange: (e) => { r.enabled = e.target.checked; show(); } }), h('b', r.name)),
-        r.enabled && roleControls(state, r)),
+      h('label.check', h('input', { type: 'checkbox', checked: r.enabled, disabled: r.required, onchange: (e) => { r.enabled = e.target.checked; show(); } }), h('b', r.name)),
+      r.enabled && roleControls(state, r),
       r.enabled && h('details', h('summary', '맡은 일'), r.kind === 'custom' && h('input', { ...bind(r, 'name'), maxLength: 40, 'aria-label': '팀원 이름' }), h('textarea', { ...bind(r, 'brief'), rows: 3, 'aria-label': `${r.name}이 맡은 일` })));
 
     const rules = () => [
@@ -97,12 +106,38 @@ export function openWizard({ state, company, tab, done }) {
   }, { wide: true });
 }
 
-export function roleControls(state, r) {
-  const select = (key, options, label) => h('select', { 'aria-label': `${r.name} ${label}`, onchange: (e) => { r[key] = e.target.value; } }, options.map(([v, t]) => h('option', { value: v, selected: r[key] === v }, t)));
-  return h('div.controls',
-    select('engine', state.engines.map((e) => [e.id, `${e.id === 'claude' ? 'Claude Code' : 'Codex'}${e.ok ? '' : ' (없음)'}`]), '엔진'),
-    h('input.model', { value: r.model || '', placeholder: '모델 (기본값)', 'aria-label': `${r.name} 모델`, spellcheck: false, oninput: (e) => { r.model = e.target.value; } }),
-    select('perm', Object.entries(state.presets.perms), '권한'));
+/** 엔진, 모델, effort, 속도, 권한. 고른 엔진과 모델이 지원하는 것만 보여 준다. */
+export function roleControls(state, r, changed = () => {}, { perm = true } = {}) {
+  const box = h('div.controls');
+  let typing = false;
+  const field = (label, control) => h('label.field', h('span', label), control);
+  const select = (key, options, label, after = () => {}) => h('select', {
+    'aria-label': `${r.name} ${label}`, disabled: options.length < 2,
+    onchange: (e) => { after(e.target.value); if (e.target.value !== '\u0000') r[key] = e.target.value; draw(); changed(); },
+  }, options.map(([v, t]) => h('option', { value: v, selected: (r[key] || '') === v }, t)));
+  const draw = () => {
+    const engine = state.engines.find((e) => e.id === r.engine) || state.engines[0];
+    const model = engine.models.find((m) => m.id === r.model);
+    const custom = typing || (r.model && !model);
+    const efforts = model?.efforts.length ? model.efforts : engine.efforts;
+    if (r.effort && !efforts.includes(r.effort)) r.effort = '';
+    const speeds = model && !model.fast ? engine.speeds.filter((s) => s !== 'fast') : engine.speeds;
+    if (r.speed && !speeds.includes(r.speed)) r.speed = '';
+    const typed = h('input', { value: r.model || '', placeholder: '모델 이름', 'aria-label': `${r.name} 모델 이름`, spellcheck: false, onchange: (e) => { r.model = e.target.value.trim(); typing = false; draw(); changed(); } });
+    box.replaceChildren(
+      field('엔진', select('engine', state.engines.map((e) => [e.id, `${e.label}${e.ok ? '' : ' (없음)'}`]), '엔진', () => { r.model = ''; r.effort = ''; r.speed = ''; typing = false; })),
+      field('모델', custom
+        ? h('span.typed', typed, h('button.icon', { 'aria-label': '모델 목록으로', onclick: () => { r.model = ''; typing = false; draw(); changed(); } }, '✕'))
+        : select('model', [['', '기본값'], ...engine.models.map((m) => [m.id, m.label]), ['\u0000', '직접 입력']], '모델', (v) => { typing = v === '\u0000'; })),
+      field('effort', select('effort', [['', '기본값'], ...efforts.map((e) => [e, e])], 'effort')),
+      field('속도', select('speed', [['', engine.speeds.length ? '기본값' : '옵션 없음'], ...speeds.map((s) => [s, { standard: '표준', fast: '빠르게' }[s]])], '속도')),
+      ...(perm ? [field('권한', select('perm', Object.entries(state.presets.perms), '권한'))] : []),
+      ...(engine.problem ? [h('p.hint', engine.problem)] : []),
+      ...(r.speed === 'fast' || (!engine.speeds.length && r.model) ? [h('p.hint', engine.speedNote)] : []));
+    if (typing) typed.focus();
+  };
+  draw();
+  return box;
 }
 
 export function ruleEditor(rules, changed = () => {}) {

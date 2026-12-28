@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startApp } from '../server/app.mjs';
-import { Engines, claudePlan, codexPlan, parseCodex } from '../server/engines.mjs';
+import { Engines, agyPlan, claudePlan, codexPlan, parseAgy, parseCodex, parseCodexModels } from '../server/engines.mjs';
 import { parseMaster } from '../server/harness.mjs';
 import { ROLE_PRESETS } from '../server/roles.mjs';
 import { listSkills } from '../server/skills.mjs';
@@ -19,6 +19,7 @@ async function setup(t, { delay = 10 } = {}) {
   fs.mkdirSync(bin);
   fs.mkdirSync(cwd);
   fs.symlinkSync(path.join(here, 'fake-claude.mjs'), path.join(bin, 'claude'));
+  fs.symlinkSync(path.join(here, 'fake-agy.mjs'), path.join(bin, 'agy'));
   const engines = new Engines({ PATH: `${bin}:${path.dirname(process.execPath)}`, stateDir: dir });
   Object.assign(engines.env, { FAKE_LOG: path.join(dir, 'log'), FAKE_DELAY: String(delay) });
   const options = { stateDir: dir, port: 0, herdrSocket: path.join(dir, 'none.sock'), token: 'a'.repeat(48), engines };
@@ -155,13 +156,49 @@ test('스킬 켜고 끄기', async (t) => {
   const skills = listSkills(path.join(home, 'none'), home);
   assert.deepEqual(skills.map((x) => [x.name, x.defaultOn, x.description]), [['alpha', true, 'alpha 설명'], ['beta', true, 'beta 설명'], ['gamma', false, 'gamma 설명']]);
   const dept = { harness: { skills: { beta: false, gamma: true } } };
-  const base = { dept, text: '', skills, buildSystem: (extra) => extra.map((e) => e.name).join() };
+  const base = { dept, text: '', skills, buildSystem: ({ extraSkills = [] }) => extraSkills.map((e) => e.name).join() };
   const claude = claudePlan({ ...base, role: { perm: 'edit' }, help: '', pluginDir: path.join(home, 'plugin') });
   assert.deepEqual(JSON.parse(claude.args[claude.args.indexOf('--settings') + 1]).skillOverrides, { beta: 'off' });
   assert.ok(fs.existsSync(path.join(home, 'plugin/skills/gamma/SKILL.md')));
   const codex = codexPlan({ ...base, role: { perm: 'read' }, cwd: '/tmp' });
   assert.match(codex.input, /alpha/);
   assert.ok(codex.args.includes('sandbox_mode="read-only"'));
+  fs.mkdirSync(path.join(home, '.gemini/antigravity-cli'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.gemini/antigravity-cli/settings.json'), JSON.stringify({ permissions: { allow: ['command(*)'], deny: ['command(rm)'] } }));
+  const off = { ...base, dept: { harness: { skills: { gamma: false } } }, cwd: '/tmp', home };
+  const agy = agyPlan({ ...off, role: { perm: 'read' } });
+  const settings = JSON.parse(agy.args[agy.args.indexOf('--settings') + 1]);
+  assert.deepEqual(settings.permissions, { allow: [], ask: [], deny: ['command(rm)', `read_file(${path.join(home, '.agents/skills/gamma')})`] });
+  assert.equal(settings.toolPermission, 'request-review');
+});
+
+test('agy 팀원과 모델, effort, 속도', async (t) => {
+  const s = await setup(t);
+  const pick = { planner: { engine: 'agy', model: 'gemini-4-neon', effort: 'xhigh' }, coder: { model: 'claude-opus-5-5', effort: 'max', speed: 'fast' } };
+  const id = await s.dept({ start: true, roles: ROLE_PRESETS.map((r) => ({ ...r, engine: 'claude', ...pick[r.kind] })) });
+  const d = await s.until(id, (x) => x.status === 'done');
+  const [plan] = tasks(d);
+  assert.equal(plan.result, '범위를 정리했습니다.');
+  assert.deepEqual(plan.files, ['plan.md']);
+  assert.equal(plan.log.filter((l) => l.kind === 'tool').length, 1);
+  const flag = (l, name) => l.args[l.args.indexOf(name) + 1];
+  const agy = s.log().find((l) => l.engine === 'agy');
+  assert.deepEqual([flag(agy, '--model'), flag(agy, '--effort')], ['gemini-4-neon', 'xhigh']);
+  assert.match(agy.input, /하네스 v1/);
+  const coder = s.log().find((l) => l.args.includes('claude-opus-5-5'));
+  assert.equal(flag(coder, '--effort'), 'max');
+  assert.equal(JSON.parse(flag(coder, '--settings')).fastMode, true);
+  const master = s.log().find((l) => l.isMaster);
+  assert.ok(!master.args.includes('--model') && !master.args.includes('--effort'), '기본값이면 옵션을 넘기지 않음');
+  assert.ok(!('fastMode' in JSON.parse(flag(master, '--settings'))));
+  await s.call('POST', `/api/depts/${id}/command`, { text: '다시' });
+  const again = await s.until(id, (x) => x.status === 'done' && tasks(x).length === 10);
+  assert.equal(tasks(again)[5].sessionId, plan.sessionId, 'agy 대화가 이어짐');
+  const { data } = await s.call('GET', '/api/state');
+  assert.deepEqual(data.engines.find((e) => e.id === 'agy').models, [
+    { id: 'gemini-4-neon', label: 'Gemini Neon', efforts: ['low', 'xhigh'], fast: false },
+    { id: 'gemini-pro-orchestrator', label: 'Orchestrator', efforts: [], fast: false },
+  ]);
 });
 
 test('접속 토큰, 다른 사이트, 다른 주소를 막는다', async (t) => {
@@ -171,7 +208,11 @@ test('접속 토큰, 다른 사이트, 다른 주소를 막는다', async (t) =>
   assert.equal((await s.call('POST', '/api/companies', { name: 'x', cwd: '/no/such/place' })).status, 400);
 });
 
-test('마스터 답과 Codex 이벤트 해석', () => {
+test('마스터 답과 CLI 출력 해석', () => {
+  const failed = { text: '', result: null };
+  parseAgy({ event: 'result', result: { status: 'ERROR', error: '할당량 초과' } }, failed, () => {});
+  assert.equal(failed.error, '할당량 초과');
+  assert.deepEqual(parseCodexModels('WARNING: x\n{"models":[{"slug":"a","display_name":"A","visibility":"list","supported_reasoning_levels":[{"effort":"low"},{"effort":"persistent"}],"service_tiers":[{"id":"priority"}]},{"slug":"b","visibility":"hide"}]}'), [{ id: 'a', label: 'A', efforts: ['low'], fast: true }]);
   assert.equal(parseMaster('안녕'), null);
   const plan = parseMaster('설명\n```json\n{"say":"예","tasks":[{"to":"coder","prompt":"```js\\n1\\n```"}]}\n```');
   assert.equal(plan.tasks.length, 1);

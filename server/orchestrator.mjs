@@ -266,7 +266,7 @@ export class Orchestrator {
       try {
         slot.handle = this.engines.run({
           dept, role, cwd, text: body, skills: this.skillsFor(cwd),
-          buildSystem: (extraSkills) => systemPrompt({ company, dept, role, extraSkills }),
+          buildSystem: (skillNotes) => systemPrompt({ company, dept, role, ...skillNotes }),
           onEvent: (event) => this.onEvent(dept, role, prompts, cwd, event, slot),
         });
       } catch (error) {
@@ -275,7 +275,7 @@ export class Orchestrator {
       }
       role.harnessSeen = version;
       result = await slot.handle.done;
-      if (result.stopped || result.ok || !resumed || !/no conversation found|session.*not found|no rollout found|thread.*not found/i.test(result.error || '')) break;
+      if (result.stopped || result.ok || !resumed || !/no conversation found|(session|conversation).*not found|no rollout found|thread.*not found/i.test(result.error || '')) break;
       // 이어 갈 세션이 지워졌으면 새 세션으로 한 번만 다시 시도한다.
       role.sessionId = null;
     }

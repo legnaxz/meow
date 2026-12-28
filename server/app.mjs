@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { expandHome, loadConfig, loginPath } from './config.mjs';
-import { Engines } from './engines.mjs';
+import { ENGINE_IDS, Engines } from './engines.mjs';
 import { Herdr } from './herdr.mjs';
 import { Orchestrator } from './orchestrator.mjs';
 import { PERMS, ROLE_PRESETS, RULE_PRESETS } from './roles.mjs';
@@ -110,6 +110,9 @@ export async function startApp(overrides = {}) {
 
   const routes = {
     'GET /api/state': () => stateView(),
+
+    // CLI를 새로 설치하거나 로그인한 뒤 서버를 끄지 않고 다시 찾는다.
+    'POST /api/engines': async () => { await engines.detect(); await engines.loadModels(); broadcast({ type: 'state' }); },
 
     'POST /api/companies': async (_, body) => {
       const name = text(body.name, '회사 이름', 80);
@@ -218,7 +221,7 @@ export async function startApp(overrides = {}) {
       const role = dept.roles.find((r) => r.id === roleId);
       if (!role) throw bad('팀원을 찾지 못했습니다.');
       const [next] = rolesFrom([{ ...role, ...body, id: role.id, kind: role.kind }], false);
-      if (next.engine !== role.engine) role.sessionId = null; // 다른 CLI의 세션은 이어 갈 수 없다.
+      if (next.engine !== role.engine) { role.sessionId = null; role.activeModel = null; role.loadedSkills = null; } // 다른 CLI의 세션은 이어 갈 수 없다.
       if (!next.enabled && dept.prompts.some((p) => p.to === role.id && ['queued', 'running'].includes(p.status))) throw bad('작업이 남아 있는 팀원은 뺄 수 없습니다.');
       Object.assign(role, pickRole(next));
       orchestrator.touch(dept);
@@ -311,6 +314,7 @@ export async function startApp(overrides = {}) {
     }
   });
 
+  engines.loadModels?.().then(() => broadcast({ type: 'state' }), (error) => console.error(error));
   await syncHerdr();
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(config.port, config.host, resolve); });
   let timer;
@@ -349,7 +353,7 @@ function folder(value, create = false) {
   return path.resolve(dir);
 }
 
-const pickRole = ({ name, brief, engine, model, perm, enabled }) => ({ name, brief, engine, model, perm, enabled });
+const pickRole = ({ name, brief, engine, model, effort, speed, perm, enabled }) => ({ name, brief, engine, model, effort, speed, perm, enabled });
 
 function rolesFrom(input, whole = true) {
   if (!Array.isArray(input) || input.length > 20) throw bad('팀 구성이 올바르지 않습니다.');
@@ -365,7 +369,9 @@ function rolesFrom(input, whole = true) {
       id, kind, model,
       name: text(r.name, '팀원 이름', 40),
       brief: text(r.brief, '역할 설명', 4000),
-      engine: r.engine === 'codex' ? 'codex' : 'claude',
+      engine: ENGINE_IDS.includes(r.engine) ? r.engine : 'claude',
+      effort: /^[a-z]{1,20}$/.test(r.effort) ? r.effort : '',
+      speed: r.engine !== 'agy' && ['standard', 'fast'].includes(r.speed) ? r.speed : '',
       perm: PERMS[r.perm] ? r.perm : 'edit',
       enabled: kind === 'master' || r.enabled !== false,
       sessionId: null, turns: 0,

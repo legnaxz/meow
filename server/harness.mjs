@@ -1,7 +1,7 @@
 import path from 'node:path';
 
 /** 모든 팀원에게 공통으로 들어가는 부서 하네스. */
-export function systemPrompt({ company, dept, role, extraSkills = [] }) {
+export function systemPrompt({ company, dept, role, extraSkills = [], blockedSkills = [] }) {
   const { harness } = dept;
   const team = dept.roles.filter((r) => r.enabled);
   const out = [
@@ -21,6 +21,7 @@ export function systemPrompt({ company, dept, role, extraSkills = [] }) {
     out.push('', '## 추가 스킬', '아래 일을 할 때는 먼저 해당 SKILL.md를 읽고 따른다.');
     for (const s of extraSkills) out.push(`- ${s.name}: ${s.description} (${path.join(s.path, 'SKILL.md')})`);
   }
+  if (blockedSkills.length) out.push('', '## 쓰지 않는 스킬', `사장이 이 부서에서 뺀 스킬이다. 목록에 보여도 쓰지 않는다: ${blockedSkills.map((s) => s.name).join(', ')}`);
   out.push('', role.kind === 'master' ? MASTER_PROTOCOL : WORKER_PROTOCOL);
   return out.join('\n');
 }

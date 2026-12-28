@@ -3,16 +3,18 @@ import os from 'node:os';
 import path from 'node:path';
 
 /**
- * 스킬 출처. native는 해당 CLI가 스스로 읽는 폴더라는 뜻이다.
+ * 스킬 출처. native는 그 폴더를 스스로 읽는 CLI 목록이다.
  * 이름이 겹치면 앞에 있는 출처가 이긴다.
  */
 function sources(cwd, home) {
   return [
-    { id: 'project', label: '프로젝트', dir: path.join(cwd, '.claude/skills'), native: 'claude', on: true },
-    { id: 'user', label: 'Claude 개인', dir: path.join(home, '.claude/skills'), native: 'claude', on: true },
-    { id: 'project-agents', label: '프로젝트 공용', dir: path.join(cwd, '.agents/skills'), native: 'codex', on: false },
-    { id: 'agents', label: '공용', dir: path.join(home, '.agents/skills'), native: 'codex', on: false },
-    { id: 'codex', label: 'Codex 개인', dir: path.join(home, '.codex/skills'), native: 'codex', on: false },
+    { id: 'project', label: '프로젝트', dir: path.join(cwd, '.claude/skills'), native: ['claude'], on: true },
+    { id: 'user', label: 'Claude 개인', dir: path.join(home, '.claude/skills'), native: ['claude'], on: true },
+    { id: 'project-agents', label: '프로젝트 공용', dir: path.join(cwd, '.agents/skills'), native: ['codex', 'agy'], on: false },
+    { id: 'agents', label: '공용', dir: path.join(home, '.agents/skills'), native: ['codex', 'agy'], on: false },
+    { id: 'codex', label: 'Codex 개인', dir: path.join(home, '.codex/skills'), native: ['codex'], on: false },
+    { id: 'agy-config', label: 'Antigravity 개인', dir: path.join(home, '.gemini/config/skills'), native: ['agy'], on: false },
+    { id: 'agy', label: 'Antigravity CLI', dir: path.join(home, '.gemini/antigravity-cli/skills'), native: ['agy'], on: false },
   ];
 }
 
@@ -28,7 +30,7 @@ export function listSkills(cwd, home = os.homedir()) {
     for (const skill of readSkillDir(path.join(plugin.path, 'skills'))) {
       const key = `${plugin.name}:${skill.name}`;
       if (found.has(key)) continue;
-      found.set(key, { ...skill, name: key, key, source: 'plugin', sourceLabel: `플러그인 ${plugin.name}`, native: 'plugin', defaultOn: true });
+      found.set(key, { ...skill, name: key, key, source: 'plugin', sourceLabel: `플러그인 ${plugin.name}`, native: ['claude'], plugin: true, defaultOn: true });
     }
   }
   return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -89,9 +91,9 @@ export function claudeSkillSetup(skills, choices, pluginDir) {
   const extra = [];
   for (const skill of skills) {
     const on = isOn(skill, choices);
-    if (skill.native === 'claude' && !on) overrides[skill.name] = 'off';
-    if (skill.native === 'plugin' && !on) deny.push(`Skill(${skill.name})`);
-    if (skill.native === 'codex' && on) extra.push(skill);
+    if (!skill.native.includes('claude')) { if (on) extra.push(skill); }
+    else if (!on && skill.plugin) deny.push(`Skill(${skill.name})`);
+    else if (!on) overrides[skill.name] = 'off';
   }
   fs.rmSync(pluginDir, { recursive: true, force: true });
   if (extra.length) {
@@ -103,14 +105,11 @@ export function claudeSkillSetup(skills, choices, pluginDir) {
   return { overrides, deny, pluginDir: extra.length ? pluginDir : null };
 }
 
-/** Codex는 자기 폴더의 스킬만 읽는다. 끈 것은 설정으로 막고, 나머지 켠 것은 경로를 알려 준다. */
-export function codexSkillSetup(skills, choices) {
-  const disabled = [];
-  const extra = [];
-  for (const skill of skills) {
-    const on = isOn(skill, choices);
-    if (skill.native === 'codex' && !on) disabled.push(path.join(skill.path, 'SKILL.md'));
-    if (skill.native !== 'codex' && on) extra.push(skill);
-  }
-  return { disabled, extra };
+/** Codex와 agy는 자기 폴더의 스킬만 읽는다. blocked는 막을 것, extra는 경로를 알려 줄 것이다. */
+export function pathSkillSetup(engine, skills, choices) {
+  const own = (s) => s.native.includes(engine);
+  return {
+    blocked: skills.filter((s) => own(s) && !isOn(s, choices)),
+    extra: skills.filter((s) => !own(s) && isOn(s, choices)),
+  };
 }

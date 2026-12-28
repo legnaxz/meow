@@ -1,4 +1,5 @@
 import { act, api, confirmBox, DEPT_STATUS, h, modal, rich, STATUS, time, toast } from './dom.js';
+import { exploded } from './draw.js';
 import { renderGraph } from './graph.js';
 import { openCompany, openWizard, roleControls, ruleEditor, skillPicker } from './wizard.js';
 
@@ -76,7 +77,8 @@ function drawRail() {
     h('button.new', { onclick: () => openCompany({ herdr: state.herdr.connected, done: pickCompany }) }, '새 회사'),
     h('div.foot',
       h('small', state.herdr.connected ? 'herdr 연결됨' : 'herdr 연결 안 됨'),
-      state.engines.map((e) => h('small', `${e.id === 'claude' ? 'Claude Code' : 'Codex'} ${e.ok ? '사용 가능' : '없음'}`)),
+      state.engines.map((e) => h('small', { title: e.problem || e.version || '' }, `${e.label} ${e.ok ? '사용 가능' : e.problem ? '업데이트 필요' : '없음'}`)),
+      h('button', { onclick: act(async () => { await api('POST', '/api/engines'); toast('CLI와 모델 목록을 다시 읽었습니다.'); }) }, 'CLI 다시 찾기'),
       h('button', {
         onclick: () => { const root = document.documentElement; root.dataset.theme = root.dataset.theme === 'black' ? 'white' : 'black'; localStorage.setItem('meow-theme', root.dataset.theme); drawRail(); },
       }, document.documentElement.dataset.theme === 'black' ? '흰 바탕' : '검은 바탕')));
@@ -134,12 +136,17 @@ function buildView(main) {
 }
 
 function drawHead() {
-  const live = ['running', 'waiting'].includes(dept.status);
+  const cell = (label, value) => h('div.cell', h('small', label), h('span', value));
+  const tasks = dept.prompts.filter((p) => p.kind === 'task');
   view.head.replaceChildren(
-    h('div', h('h1', dept.name), h('p.goal', { title: dept.goal }, dept.goal)),
+    h('div.big', h('h1', dept.name), h('p.goal', { title: dept.goal }, dept.goal)),
+    cell('상태', h('span.state', DEPT_STATUS[dept.status])),
+    cell('하네스', `v${dept.harness.version}`),
+    cell('작업', `${tasks.filter((t) => t.status === 'done').length} / ${tasks.length}`),
+    cell('세션', `${dept.roles.filter((r) => r.enabled && r.sessionId).length} / ${dept.roles.filter((r) => r.enabled).length}`),
+    cell('연속 진행', `${dept.round} / ${dept.limits.rounds}`),
     h('div.tools',
-      h('span.state', DEPT_STATUS[dept.status]),
-      live && dept.status === 'running' && h('button', { onclick: act(() => api('POST', `/api/depts/${dept.id}/pause`)) }, '멈추기'),
+      dept.status === 'running' && h('button', { onclick: act(() => api('POST', `/api/depts/${dept.id}/pause`)) }, '멈추기'),
       dept.paused && h('button.primary', { onclick: act(() => api('POST', `/api/depts/${dept.id}/resume`)) }, '계속하기'),
       h('button', { onclick: () => confirmBox('부서 지우기', `"${dept.name}"의 대화 기록과 하네스를 지웁니다. 작업 폴더의 파일과 herdr 탭은 그대로 남습니다.`, '지우기', async () => { await api('DELETE', `/api/depts/${dept.id}`); ui.dept = null; reset(); await refresh(); }) }, '지우기')));
   const last = dept.prompts.filter((p) => ['order', 'review'].includes(p.kind) && p.result).at(-1);
@@ -204,6 +211,8 @@ function entry(p) {
   }
 }
 
+const engineOf = (r) => state.engines.find((e) => e.id === r.engine) || state.engines[0];
+
 function session() {
   const picked = ui.selected?.node;
   return dept.roles.filter((r) => !picked || r.id === picked).map((r) => {
@@ -214,7 +223,7 @@ function session() {
         r.kind !== 'master' && h('label.check', h('input', { type: 'checkbox', checked: r.enabled, onchange: (e) => { ui.role.enabled = e.target.checked; } }), '팀에 포함'),
         h('p.hint', '다음 턴부터 적용됩니다. 엔진을 바꾸면 새 세션으로 시작합니다.'),
         h('div.actions', h('button', { onclick: () => { ui.role = null; drawMain(); } }, '취소'), h('button.primary', {
-          onclick: act(async () => { const { name, brief, engine, model, perm, enabled } = ui.role; await api('POST', `/api/depts/${dept.id}/roles/${r.id}`, { name, brief, engine, model, perm, enabled }); ui.role = null; await loadDept(); }),
+          onclick: act(async () => { const { name, brief, engine, model, effort, speed, perm, enabled } = ui.role; await api('POST', `/api/depts/${dept.id}/roles/${r.id}`, { name, brief, engine, model, effort, speed, perm, enabled }); ui.role = null; await loadDept(); }),
         }, '저장')));
       view.panel.replaceChildren(box);
     };
@@ -223,11 +232,11 @@ function session() {
     return h(`div.entry${r.enabled ? '' : '.off'}`,
       h('div.line', h('b', r.name), h('em', r.busy ? '진행 중' : r.enabled ? '쉬는 중' : '빠짐')),
       h('p', r.brief),
-      h('dl', row('세션', h('span.mono', r.sessionId || '아직 없음')), row('엔진', `${r.engine === 'claude' ? 'Claude Code' : 'Codex'} · ${r.model || r.activeModel || '기본 모델'}`), row('권한', state.presets.perms[r.perm]),
+      h('dl', row('세션', h('span.mono', r.sessionId || '아직 없음')), row('엔진', engineOf(r).label), row('모델', r.model || (r.activeModel ? `기본값 (${r.activeModel})` : '기본값')), row('effort', r.effort || '기본값'), row('속도', { standard: '표준', fast: '빠르게' }[r.speed] || (engineOf(r).speeds.length ? '기본값' : '옵션 없음')), row('권한', state.presets.perms[r.perm]),
         row('하네스', r.harnessSeen ? `v${r.harnessSeen}${r.harnessSeen !== dept.harness.version ? ` (다음 턴에 v${dept.harness.version})` : ''}` : `다음 턴에 v${dept.harness.version}`), row('턴', String(r.turns || 0)),
         loaded && row('불러온 스킬', h('details', h('summary', `${r.loadedSkills.length}개`), r.loadedSkills.join(', ')))),
       h('div.actions',
-        r.sessionId && h('button', { onclick: act(async () => { await navigator.clipboard.writeText(r.engine === 'codex' ? `codex resume ${r.sessionId}` : `claude --resume ${r.sessionId}`); toast('터미널에서 이어 볼 명령을 복사했습니다.'); }) }, '이어 보기 명령 복사'),
+        r.sessionId && h('button', { onclick: act(async () => { await navigator.clipboard.writeText({ claude: 'claude --resume', codex: 'codex resume', agy: 'agy --conversation' }[r.engine] + ` ${r.sessionId}`); toast('터미널에서 이어 볼 명령을 복사했습니다.'); }) }, '이어 보기 명령 복사'),
         h('button', { onclick: act(async () => { await api('POST', `/api/depts/${dept.id}/roles/${r.id}/restart`); toast(`${r.name}은(는) 새 세션으로 시작합니다.`); }) }, '세션 재시작'),
         h('button', { onclick: edit }, '고치기')));
   });
@@ -244,9 +253,17 @@ function applyBar(save) {
 function harness() {
   const draft = { goal: dept.goal, rules: structuredClone(dept.harness.rules) };
   const dirty = () => { ui.draft = draft; };
+  const on = dept.harness.rules.filter((r) => r.on).length;
+  const skills = Object.values(dept.harness.skills);
   const past = dept.history.slice(0, -1).reverse();
   return [
-    h('p.hint', `지금 v${dept.harness.version}. 이 탭의 모든 세션에 똑같이 들어갑니다.`),
+    h('figure', exploded([
+      ['목표', '부서에 하나', 'hatched'],
+      ['규칙', `${on}개 적용 중`],
+      ['스킬', skills.length ? `켬 ${skills.filter(Boolean).length} · 끔 ${skills.filter((v) => !v).length}` : '기본 선택'],
+      ['역할', `팀원 ${dept.roles.filter((r) => r.enabled).length}명`],
+      ['프롬프트', `지금까지 ${dept.prompts.filter((p) => p.kind === 'task').length}건`, 'slot'],
+    ]), h('figcaption', `하네스 v${dept.harness.version} 분해도. 아래층부터 순서대로 모든 세션에 들어갑니다.`)),
     h('label', '목표', h('textarea', { rows: 4, value: draft.goal, oninput: (e) => { draft.goal = e.target.value; dirty(); } })),
     h('h5', '규칙'), ruleEditor(draft.rules, dirty),
     applyBar((apply) => api('POST', `/api/depts/${dept.id}/harness`, { goal: draft.goal, rules: draft.rules, note: '규칙과 목표 수정', apply })),
