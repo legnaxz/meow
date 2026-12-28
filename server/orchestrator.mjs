@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { newId } from './store.mjs';
 import { parseMaster, rulesText, systemPrompt } from './harness.mjs';
@@ -63,6 +64,14 @@ export class Orchestrator {
     const prompt = this.add(dept, { kind: 'order', from: 'boss', to: master(dept).id, title: text.split('\n')[0].slice(0, 60), text });
     this.resume(dept);
     return prompt;
+  }
+
+  /** 사장이 마스터를 거치지 않고 팀원에게 바로 시킨다. 결과는 마스터의 다음 턴에 함께 알린다. */
+  direct(dept, role, text) {
+    dept.directSeq = (dept.directSeq || 0) + 1;
+    const task = this.add(dept, { kind: 'task', direct: true, no: `D${dept.directSeq}`, from: 'boss', to: role.id, title: text.split('\n')[0].slice(0, 60), text });
+    this.resume(dept);
+    return task;
   }
 
   /** apply: next 다음 턴부터 / now 지금 끊고 이어서 / restart 새 세션으로 다시 */
@@ -132,20 +141,26 @@ export class Orchestrator {
 
   isRunning(dept, role) { return (role ? [role] : dept.roles).some((r) => this.running.has(keyOf(dept, r.id))); }
 
-  stopAll() { for (const run of this.running.values()) { run.why = 'requeue'; run.handle.stop(); } }
+  /** 서버를 끌 때: 하던 일을 대기로 돌리고, 세션들이 멈출 때까지 잠깐 기다린다. */
+  async stopAll() {
+    this.closing = true;
+    for (const run of this.running.values()) { run.why = 'requeue'; run.handle?.stop(); }
+    for (let i = 0; i < 60 && this.running.size; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+  }
 
   // ── 진행 ──────────────────────────────────────
 
   pump(dept) {
-    if (dept.paused || this.frozen.has(dept.id) || !this.store.depts.has(dept.id)) return this.touch(dept);
+    if (this.closing || dept.paused || this.frozen.has(dept.id) || !this.store.depts.has(dept.id)) return this.touch(dept);
     this.settleBlocked(dept);
     const lead = master(dept);
     const tasks = dept.prompts.filter((p) => p.kind === 'task');
     if (!this.running.has(keyOf(dept, lead.id))) {
       const orders = dept.prompts.filter((p) => p.kind === 'order' && p.status === 'queued');
       const reports = tasks.filter((p) => !LIVE.has(p.status) && !p.reported);
-      const busy = tasks.some((p) => LIVE.has(p.status));
-      if (orders.length || (reports.length && !busy)) {
+      const busy = tasks.some((p) => LIVE.has(p.status) && !p.direct);
+      // 직접 시킨 일의 보고만으로는 마스터를 깨우지 않는다.
+      if (orders.length || (reports.some((p) => !p.direct) && !busy)) {
         if (dept.round >= dept.limits.rounds) {
           dept.paused = true;
           dept.pauseReason = `지시 없이 ${dept.limits.rounds}번 연속으로 진행해 멈췄습니다.`;
@@ -154,10 +169,10 @@ export class Orchestrator {
         this.masterTurn(dept, lead, orders, reports);
       }
     }
-    for (const task of tasks) {
+    for (const task of [...tasks.filter((p) => p.direct), ...tasks.filter((p) => !p.direct)]) {
       if (task.status !== 'queued' || this.running.has(keyOf(dept, task.to))) continue;
       const active = dept.roles.filter((r) => r.kind !== 'master' && this.running.has(keyOf(dept, r.id))).length;
-      if (active >= dept.limits.parallel) break;
+      if (!task.direct && active >= dept.limits.parallel) break;
       if (task.after.every((id) => find(dept, id)?.status === 'done')) this.workerTurn(dept, task);
     }
     this.touch(dept);
@@ -221,7 +236,7 @@ export class Orchestrator {
   applyPlan(dept, plan, parent) {
     dept.masterStatus = plan.status;
     for (const file of plan.deliverables) if (!dept.deliverables.includes(file)) dept.deliverables.push(file);
-    for (const id of plan.cancel) { const p = find(dept, id); if (p) this.cancel(dept, p); }
+    for (const id of plan.cancel) { const p = find(dept, id); if (p && !p.direct) this.cancel(dept, p); }
     const created = plan.tasks.map((t) => {
       const role = roleFor(dept, t.to);
       const task = this.add(dept, { kind: 'task', no: `T${++dept.seq}`, ref: t.ref, from: parent.to, to: role?.id || t.to, title: t.title, text: t.prompt, parent: parent.id });
@@ -240,7 +255,7 @@ export class Orchestrator {
     const role = dept.roles.find((r) => r.id === task.to);
     const parts = [];
     if (task.cut && role.sessionId) parts.push('[이어서] 하던 작업이 중간에 끊겼다. 이미 한 부분을 확인하고 남은 일을 끝내라.');
-    parts.push(`[프롬프트 마스터의 지시 ${task.no}] ${task.title}\n${task.text}`);
+    parts.push(task.direct ? `[사장의 직접 지시 ${task.no}]\n${task.text}` : `[프롬프트 마스터의 지시 ${task.no}] ${task.title}\n${task.text}`);
     for (const id of task.after) parts.push(reportText(dept, find(dept, id)));
     const outcome = await this.turn(dept, role, [task], parts.join('\n\n'));
     if (outcome.stopped) {
@@ -255,7 +270,8 @@ export class Orchestrator {
   async turn(dept, role, prompts, text) {
     const main = prompts[0];
     const company = this.store.company(dept.companyId);
-    const cwd = dept.cwd || company.cwd;
+    const base = dept.cwd || company.cwd;
+    const cwd = role.cwd || base;
     const slot = { handle: null, why: null };
     this.running.set(keyOf(dept, role.id), slot);
     let result;
@@ -267,10 +283,11 @@ export class Orchestrator {
       for (const p of prompts) Object.assign(p, { status: 'running', startedAt: Date.now(), harnessVersion: version, sessionId: resumed || null, sent: body });
       this.touch(dept);
       try {
+        if (!fs.existsSync(cwd)) throw new Error(`작업 폴더가 없습니다: ${cwd}`);
         slot.handle = this.engines.run({
           dept, role, cwd, text: body, skills: this.skillsFor(cwd),
           buildSystem: (skillNotes) => systemPrompt({ company, dept, role, ...skillNotes }),
-          onEvent: (event) => this.onEvent(dept, role, prompts, cwd, event, slot),
+          onEvent: (event) => this.onEvent(dept, role, prompts, { base, cwd }, event, slot),
         });
       } catch (error) {
         result = { ok: false, error: error.message };
@@ -293,7 +310,7 @@ export class Orchestrator {
     return result;
   }
 
-  onEvent(dept, role, prompts, cwd, event, slot) {
+  onEvent(dept, role, prompts, { base, cwd }, event, slot) {
     const main = prompts[0];
     if (event.type === 'session') {
       if (slot.why) return; // 재시작으로 버린 세션이 되살아나지 않게
@@ -308,7 +325,10 @@ export class Orchestrator {
       if (main.log.length > MAX_LOG) main.log.shift();
     }
     if (event.type === 'file' && event.path) {
-      const file = path.relative(cwd, path.resolve(cwd, event.path));
+      // 부서 폴더 안이면 상대 경로, 폴더가 다른 팀원의 파일이면 전체 경로로 남긴다.
+      const full = path.resolve(cwd, event.path);
+      const inside = path.relative(base, full);
+      const file = inside.startsWith('..') || path.isAbsolute(inside) ? full : inside;
       if (!main.files.includes(file)) main.files.push(file);
     }
     this.touch(dept);
@@ -344,7 +364,8 @@ function breakCycles(tasks) {
 
 function reportText(dept, p) {
   const state = { done: '완료', failed: '실패', cancelled: '취소' }[p.status] || p.status;
-  const lines = [`[${nameOf(dept, p.to)}의 보고 ${p.no} · ${state}] ${p.title}`];
+  const lines = [`[${p.direct ? `사장이 ${nameOf(dept, p.to)}에게 직접 시킨 일` : `${nameOf(dept, p.to)}의 보고`} ${p.no} · ${state}] ${p.title}`];
+  if (p.direct) lines.push(`사장의 지시: ${p.text.slice(0, 2000)}`);
   if (p.result) lines.push(p.result.slice(0, 12000));
   if (p.error) lines.push(`오류: ${p.error}`);
   if (p.files.length) lines.push(`바뀐 파일: ${p.files.join(', ')}`);

@@ -29,7 +29,13 @@ export function openWizard({ state, company, tab, done }) {
   const draft = {
     name: tab && !/^\d+$/.test(tab.label) ? tab.label : '', goal: '', start: true,
     cwd: tab?.cwd && tab.cwd !== company.cwd ? tab.cwd : '', // 있던 탭이면 그 탭의 폴더에서 이어서 일한다
-    roles: state.presets.roles.map((r) => ({ ...r, id: r.kind, engine: first, model: '', effort: '', speed: '', enabled: true })),
+    roles: [
+      ...state.presets.roles.map((r) => ({ ...r, id: r.kind, engine: first, model: '', effort: '', speed: '', enabled: true })),
+      ...(tab?.sessions || []).filter((s) => !s.problem).map((s, i) => ({
+        kind: 'custom', id: `open${i + 1}`, name: s.name || `${s.cwd.split('/').pop()} 세션`.slice(0, 40), brief: '이 터미널에서 하던 일을 이어서 맡는다.',
+        engine: s.agent, model: '', effort: '', speed: '', perm: 'edit', enabled: true, paneId: s.paneId, open: s,
+      })),
+    ],
     rules: state.presets.rules.map((text) => ({ text, on: true })),
     skills: {},
   };
@@ -76,18 +82,26 @@ export function openWizard({ state, company, tab, done }) {
     const team = () => [
       !ready.length && h('p.warn', 'Claude Code, Codex, Antigravity를 찾지 못했습니다. 부서는 만들 수 있지만 설치하고 로그인해야 일을 시작합니다.'),
       h('div.role.every', h('b', '모두 한 번에'), roleControls(state, every, () => {
-        for (const r of draft.roles) { const { engine, model, effort, speed } = every; Object.assign(r, { engine, model, effort, speed }); }
+        for (const r of draft.roles.filter((x) => !x.open)) { const { engine, model, effort, speed } = every; Object.assign(r, { engine, model, effort, speed }); }
         show();
       }, { perm: false })),
-      draft.roles.map((r) => roleRow(r)),
+      draft.roles.filter((r) => !r.open).map((r) => roleRow(r)),
+      tab?.sessions?.length > 0 && [
+        h('h5', '이 탭에 열려 있던 세션'),
+        h('p.hint', '고른 세션은 지금 폴더와 대화 그대로 팀원이 됩니다. 같은 대화가 두 곳에서 갈라지지 않도록 터미널에 떠 있는 쪽은 꺼집니다.'),
+        draft.roles.filter((r) => r.open).map((r) => roleRow(r)),
+        tab.sessions.filter((s) => s.problem).map((s) => h('p.hint', `${s.agent} (${s.cwd}): ${s.problem}`)),
+      ],
       h('p.hint', '기본값으로 두면 각 CLI에 설정된 모델과 effort를 그대로 씁니다.'),
       h('button', { onclick: () => { draft.roles.push({ kind: 'custom', id: `custom${Date.now() % 1e6}`, name: '새 팀원', brief: '맡을 일을 적어 주세요.', perm: 'edit', engine: first, model: '', effort: '', speed: '', enabled: true }); show(); } }, '팀원 추가'),
     ];
 
     const roleRow = (r) => h(`fieldset.role${r.enabled ? '' : '.off'}`,
       h('label.check', h('input', { type: 'checkbox', checked: r.enabled, disabled: r.required, onchange: (e) => { r.enabled = e.target.checked; show(); } }), h('b', r.name)),
-      r.enabled && roleControls(state, r),
-      r.enabled && h('details', h('summary', '맡은 일'), r.kind === 'custom' && h('input', { ...bind(r, 'name'), maxLength: 40, 'aria-label': '팀원 이름' }), h('textarea', { ...bind(r, 'brief'), rows: 3, 'aria-label': `${r.name}이 맡은 일` })));
+      r.open && h('p.mono.hint', `${r.engine} 세션 ${r.open.session} · ${r.open.cwd}`),
+      r.enabled && roleControls(state, r, undefined, { engine: !r.open }),
+      r.enabled && h('details', h('summary', r.open ? '이름과 맡은 일' : '맡은 일과 폴더'), r.kind === 'custom' && h('input', { ...bind(r, 'name'), maxLength: 40, 'aria-label': '팀원 이름' }), h('textarea', { ...bind(r, 'brief'), rows: 3, 'aria-label': `${r.name}이 맡은 일` }),
+        !r.open && r.kind !== 'master' && h('label', '따로 쓸 작업 폴더', folderField({ value: r.cwd || '', placeholder: '비워 두면 부서 폴더', start: draft.cwd || company.cwd, onchange: (path) => { r.cwd = path.trim(); skills = null; } }).node)));
 
     const rules = () => [
       h('p.hint', '여기 적은 규칙은 이 탭의 모든 세션에 들어갑니다. 만든 뒤에도 언제든 바꿀 수 있습니다.'),
@@ -98,7 +112,7 @@ export function openWizard({ state, company, tab, done }) {
       const list = h('div', '스킬을 찾는 중입니다.');
       const fill = () => list.replaceChildren(skillPicker(skills, draft.skills));
       if (skills) fill();
-      else api('GET', `/api/skills?company=${company.id}&cwd=${encodeURIComponent(draft.cwd.trim())}`).then((r) => { skills = r; fill(); }, (e) => { list.textContent = e.message; });
+      else api('GET', `/api/skills?company=${company.id}&cwd=${encodeURIComponent(draft.cwd.trim())}${draft.roles.filter((r) => r.enabled && (r.open?.cwd || r.cwd)).map((r) => `&also=${encodeURIComponent(r.open?.cwd || r.cwd)}`).join('')}`).then((r) => { skills = r; fill(); }, (e) => { list.textContent = e.message; });
       return [
         h('label.check', h('input', { type: 'checkbox', checked: draft.start, onchange: (e) => { draft.start = e.target.checked; show(); } }), '만들자마자 목표를 프롬프트 마스터에게 전달'),
         list,
@@ -110,7 +124,7 @@ export function openWizard({ state, company, tab, done }) {
 }
 
 /** 엔진, 모델, effort, 속도, 권한. 고른 엔진과 모델이 지원하는 것만 보여 준다. */
-export function roleControls(state, r, changed = () => {}, { perm = true } = {}) {
+export function roleControls(state, r, changed = () => {}, { perm = true, engine: choose = true } = {}) {
   const box = h('div.controls');
   let typing = false;
   const field = (label, control) => h('label.field', h('span', label), control);
@@ -128,7 +142,7 @@ export function roleControls(state, r, changed = () => {}, { perm = true } = {})
     if (r.speed && !speeds.includes(r.speed)) r.speed = '';
     const typed = h('input', { value: r.model || '', placeholder: '모델 이름', 'aria-label': `${r.name} 모델 이름`, spellcheck: false, onchange: (e) => { r.model = e.target.value.trim(); typing = false; draw(); changed(); } });
     box.replaceChildren(
-      field('엔진', select('engine', state.engines.map((e) => [e.id, `${e.label}${e.ok ? '' : ' (없음)'}`]), '엔진', () => { r.model = ''; r.effort = ''; r.speed = ''; typing = false; })),
+      ...(choose ? [field('엔진', select('engine', state.engines.map((e) => [e.id, `${e.label}${e.ok ? '' : ' (없음)'}`]), '엔진', () => { r.model = ''; r.effort = ''; r.speed = ''; typing = false; }))] : []),
       field('모델', custom
         ? h('span.typed', typed, h('button.icon', { 'aria-label': '모델 목록으로', onclick: () => { r.model = ''; typing = false; draw(); changed(); } }, '✕'))
         : select('model', [['', '기본값'], ...engine.models.map((m) => [m.id, m.label]), ['\u0000', '직접 입력']], '모델', (v) => { typing = v === '\u0000'; })),

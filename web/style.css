@@ -79,6 +79,8 @@ label > select { display: block; margin-top: 6px; font-weight: 400; max-width: 1
 .files-pane header { display: flex; align-items: center; padding: 5px 4px 5px 14px; border-bottom: .8px solid var(--fg); }
 .files-pane header b { margin-right: auto; font-weight: 600; }
 .files-pane .check { padding: 8px 14px; font-size: 13px; font-weight: 400; border-top: .8px solid var(--line); }
+.files-pane > select { margin: 8px 10px 0; padding: 4px 8px; font-size: 13px; min-width: 0; }
+.files-pane > select[hidden] { display: none; }
 .tree { flex: 1; min-height: 0; overflow: auto; padding: 6px 0; }
 .tree button { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; border-radius: 0; padding: 3px 10px; text-align: left; font-size: 13.5px; }
 .tree button:hover { background: var(--soft); }
@@ -161,7 +163,9 @@ figcaption { font-size: 13px; color: var(--mute); }
 .composer textarea { border: 0; padding: 8px 6px; max-height: 30vh; }
 .composer:focus-within { outline: 2px solid var(--fg); outline-offset: 2px; }
 .composer textarea:focus-visible { outline: 0; }
-.composer div { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.composer div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.composer .to { display: flex; align-items: center; gap: 8px; margin: 0 auto 0 0; font-size: 13px; font-weight: 400; color: var(--mute); }
+.composer .to select { margin: 0; padding: 6px 10px; font-weight: 600; max-width: 180px; }
 
 .panel { background: var(--bg); border: 1.2px solid var(--fg); border-radius: var(--round); overflow: hidden; min-height: 0; display: flex; flex-direction: column; }
 .ptabs { display: flex; border-bottom: .8px solid var(--fg); flex: none; }

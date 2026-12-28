@@ -109,7 +109,7 @@ export async function startApp(overrides = {}) {
         return {
           id: c.id, name: c.name, cwd: c.cwd, linked: Boolean(space),
           depts: depts.map((d) => ({ id: d.id, name: d.name, status: d.status, goal: d.goal })),
-          newTabs: (space?.tabs || []).filter((t) => !depts.some((d) => d.herdrTabId === t.id)).map((t) => ({ id: t.id, label: t.label, cwd: t.cwd, restored: archives.restoredTabs.has(t.id) })),
+          newTabs: (space?.tabs || []).filter((t) => !depts.some((d) => d.herdrTabId === t.id)).map((t) => ({ id: t.id, label: t.label, cwd: t.cwd, restored: archives.restoredTabs.has(t.id), sessions: openSessions(t.panes) })),
         };
       }),
     };
@@ -117,7 +117,43 @@ export async function startApp(overrides = {}) {
 
   const deptOf = (id) => { const d = store.depts.get(id); if (!d) throw new HttpError(404, '부서를 찾지 못했습니다.'); return d; };
   const companyOf = (id) => { const c = store.company(id); if (!c) throw new HttpError(404, '회사를 찾지 못했습니다.'); return c; };
+  // ── 터미널에 열려 있던 세션을 팀원으로 가져오기 ────────
+
+  const allPanes = () => herdr.workspaces().flatMap((s) => s.tabs).flatMap((t) => t.panes.map((p) => ({ ...p, tabId: t.id })));
+  const taken = (id) => [...store.depts.values()].some((d) => d.roles.some((r) => r.sessionId === id));
+
+  function openSessions(panes) {
+    return panes.filter((p) => (p.agent || p.session) && p.agent !== 'meow' && !taken(p.session?.value)).map((p) => ({
+      paneId: p.id, agent: p.session?.agent || p.agent, name: p.label, cwd: p.cwd, session: p.session?.value?.slice(0, 8) || null,
+      problem: !p.session ? '세션 번호를 알 수 없음' : !ENGINE_IDS.includes(p.session.agent) || p.session.kind !== 'id' ? '가져올 수 없는 CLI' : ['working', 'blocked'].includes(p.status) ? '일하는 중이라 끝난 뒤에 가져올 수 있음' : null,
+    }));
+  }
+
+  /** 세션 번호와 폴더는 화면이 보낸 값이 아니라 herdr가 알려 준 값을 쓴다. */
+  function adopt(role, paneId, tabId) {
+    const pane = allPanes().find((p) => p.id === paneId && p.tabId === tabId);
+    const [found] = pane ? openSessions([pane]) : [];
+    if (!found) throw bad('가져올 세션을 찾지 못했습니다.');
+    if (found.problem) throw bad(`${role.name}: ${found.problem}`);
+    Object.assign(role, { engine: pane.session.agent, sessionId: pane.session.value, cwd: folder(pane.cwd) });
+  }
+
+  /** 같은 대화를 두 곳에서 쓰면 기록이 갈라지므로, 가져온 세션의 터미널 쪽은 끈다. 셸과 창은 남는다. */
+  async function quitPane(paneId) {
+    const front = async () => {
+      const { process_info: info } = await herdr.request('pane.process_info', { pane_id: paneId });
+      return (info?.foreground_processes || []).filter((p) => p.pid > 1 && p.pid !== info.shell_pid);
+    };
+    try {
+      for (const p of await front()) (config.stopProcess || ((pid) => process.kill(pid, 'SIGTERM')))(p.pid);
+      for (let i = 0; i < 20 && (await front()).length; i++) await new Promise((r) => setTimeout(r, 150));
+    } catch (error) { console.error(`터미널 세션 끄기: ${error.message}`); }
+  }
+
   const cwdOf = (dept) => dept.cwd || companyOf(dept.companyId).cwd;
+
+  const rootsOf = (dept) => [...new Set([cwdOf(dept), ...dept.roles.map((r) => r.cwd).filter(Boolean)])];
+  const ownFolder = (role, base) => { if (role.cwd === base) role.cwd = null; };
 
   const routes = {
     'GET /api/state': () => stateView(),
@@ -180,6 +216,10 @@ export async function startApp(overrides = {}) {
       let cwd = body.cwd ? folder(body.cwd, body.createFolder) : body.cwd === undefined && tabCwd ? folder(tabCwd) : null;
       if (cwd === company.cwd) cwd = null;
       if (!cwd) folder(company.cwd);
+      const imported = (Array.isArray(body.roles) ? body.roles : []).map((r, i) => (r.paneId && roles[i].enabled ? [roles[i], String(r.paneId)] : null)).filter(Boolean);
+      for (const [role, pane] of imported) adopt(role, pane, String(body.herdrTabId));
+      const kept = roles.filter((r, i) => r.enabled || !body.roles[i].paneId); // 고르지 않은 터미널 세션은 팀에 넣지 않는다
+      for (const role of kept) ownFolder(role, cwd || company.cwd);
       let tabId = null;
       let paneId = null;
       if (herdr.connected && company.herdrId) {
@@ -194,9 +234,10 @@ export async function startApp(overrides = {}) {
       }
       if (company.auto) { delete company.auto; store.saveCompanies(); }
       const dept = orchestrator.createDept({
-        companyId: company.id, name, goal, cwd, roles, herdrTabId: tabId, herdrPaneId: paneId,
+        companyId: company.id, name, goal, cwd, roles: kept, herdrTabId: tabId, herdrPaneId: paneId,
         harness: { rules: rulesFrom(body.rules), skills: choicesFrom(body.skills) },
       });
+      await Promise.all(imported.map(([, pane]) => quitPane(pane)));
       openBoard(dept);
       await syncHerdr();
       if (body.start) orchestrator.command(dept, `목표를 이루기 위한 일을 시작해라.\n\n목표: ${goal}`);
@@ -206,7 +247,7 @@ export async function startApp(overrides = {}) {
 
     'GET /api/depts/:id': ({ id }) => {
       const dept = deptOf(id);
-      return { ...dept, cwd: cwdOf(dept), roles: dept.roles.map((r) => ({ ...r, busy: orchestrator.isRunning(dept, r) })) };
+      return { ...dept, cwd: cwdOf(dept), roots: rootsOf(dept), openSessions: openSessions(allPanes().filter((p) => p.tabId === dept.herdrTabId)), roles: dept.roles.map((r) => ({ ...r, busy: orchestrator.isRunning(dept, r) })) };
     },
 
     'DELETE /api/depts/:id': async ({ id }) => {
@@ -218,7 +259,27 @@ export async function startApp(overrides = {}) {
       broadcast({ type: 'state' });
     },
 
-    'POST /api/depts/:id/command': ({ id }, body) => ({ id: orchestrator.command(deptOf(id), text(body.text, '지시', 50000)).id }),
+    'POST /api/depts/:id/command': ({ id }, body) => {
+      const dept = deptOf(id);
+      const words = text(body.text, '지시', 50000);
+      const role = body.to ? dept.roles.find((r) => r.id === body.to) : null;
+      if (body.to && !role) throw bad('팀원을 찾지 못했습니다.');
+      if (role && !role.enabled) throw bad('팀에서 빠져 있는 팀원입니다.');
+      return { id: (role && role.kind !== 'master' ? orchestrator.direct(dept, role, words) : orchestrator.command(dept, words)).id };
+    },
+
+    // 부서 탭의 터미널에 열려 있는 세션을 팀원으로 더한다.
+    'POST /api/depts/:id/roles': async ({ id }, body) => {
+      const dept = deptOf(id);
+      const [role] = rolesFrom([{ ...body, kind: 'custom', id: newId('m') }], false);
+      adopt(role, String(body.paneId), dept.herdrTabId);
+      ownFolder(role, cwdOf(dept));
+      dept.roles.push(role);
+      orchestrator.touch(dept);
+      await quitPane(String(body.paneId));
+      if (body.paneId === dept.herdrPaneId) openBoard(dept);
+      return { id: role.id };
+    },
 
     'POST /api/depts/:id/harness': ({ id }, body) => {
       const dept = deptOf(id);
@@ -254,7 +315,8 @@ export async function startApp(overrides = {}) {
       const role = dept.roles.find((r) => r.id === roleId);
       if (!role) throw bad('팀원을 찾지 못했습니다.');
       const [next] = rolesFrom([{ ...role, ...body, id: role.id, kind: role.kind }], false);
-      if (next.engine !== role.engine) { role.sessionId = null; role.activeModel = null; role.loadedSkills = null; } // 다른 CLI의 세션은 이어 갈 수 없다.
+      ownFolder(next, cwdOf(dept));
+      if (next.engine !== role.engine || (next.cwd || null) !== (role.cwd || null)) { role.sessionId = null; role.activeModel = null; role.loadedSkills = null; } // 다른 CLI나 다른 폴더의 세션은 이어 갈 수 없다.
       if (!next.enabled && dept.prompts.some((p) => p.to === role.id && ['queued', 'running'].includes(p.status))) throw bad('작업이 남아 있는 팀원은 뺄 수 없습니다.');
       Object.assign(role, pickRole(next));
       orchestrator.touch(dept);
@@ -278,26 +340,27 @@ export async function startApp(overrides = {}) {
     },
 
     'GET /api/skills': (_, __, query) => {
-      const cwd = query.get('dept') ? cwdOf(deptOf(query.get('dept'))) : query.get('cwd') ? absolute(query.get('cwd')) : companyOf(query.get('company')).cwd;
-      return listSkills(cwd).map(({ key, name, description, sourceLabel, defaultOn }) => ({ key, name, description, sourceLabel, defaultOn }));
+      const folders = query.get('dept') ? rootsOf(deptOf(query.get('dept'))) : [query.get('cwd') ? absolute(query.get('cwd')) : companyOf(query.get('company')).cwd, ...query.getAll('also').map(absolute)];
+      const all = new Map(folders.flatMap((cwd) => listSkills(cwd)).reverse().map((s) => [s.key, s])); // 이름이 같으면 부서 폴더의 것을 보여 준다
+      return [...all.values()].sort((a, b) => a.name.localeCompare(b.name)).map(({ key, name, description, sourceLabel, defaultOn }) => ({ key, name, description, sourceLabel, defaultOn }));
     },
 
     'GET /api/depts/:id/files': ({ id }, _, query) => {
-      const { root, file: dir } = insideOf(cwdOf(deptOf(id)), query.get('path'));
+      const { file: dir } = insideOf(rootsOf(deptOf(id)), query.get('path'));
       if (!fs.statSync(dir).isDirectory()) throw bad('폴더가 아닙니다.');
       const items = fs.readdirSync(dir, { withFileTypes: true })
         .filter((d) => d.name !== '.git' && d.name !== '.DS_Store' && (query.has('hidden') || !d.name.startsWith('.')))
         .map((d) => {
           let folder = d.isDirectory();
           if (d.isSymbolicLink()) try { folder = fs.statSync(path.join(dir, d.name)).isDirectory(); } catch {}
-          return { name: d.name.normalize('NFC'), path: path.relative(root, path.join(dir, d.name)), folder };
+          return { name: d.name.normalize('NFC'), path: path.join(query.get('path') || '', d.name), folder };
         })
         .sort((a, b) => b.folder - a.folder || a.name.localeCompare(b.name, 'ko', { numeric: true }));
       return { entries: items.slice(0, 1000), cut: items.length > 1000 };
     },
 
     'GET /api/depts/:id/file': ({ id }, _, query) => {
-      const { file } = insideOf(cwdOf(deptOf(id)), query.get('path'));
+      const { file } = insideOf(rootsOf(deptOf(id)), query.get('path'));
       const stat = fs.statSync(file);
       if (!stat.isFile()) throw bad('파일이 아닙니다.');
       const bytes = Buffer.alloc(Math.min(stat.size, 400_000));
@@ -382,7 +445,7 @@ export async function startApp(overrides = {}) {
     async close() {
       clearTimeout(timer);
       clearInterval(beat);
-      orchestrator.stopAll();
+      await orchestrator.stopAll();
       store.flushAll();
       for (const res of clients) res.end();
       server.closeAllConnections();
@@ -406,13 +469,13 @@ function absolute(value) {
   return dir;
 }
 
-/** 심볼릭 링크를 따라가도 작업 폴더 안인지 확인한다. */
-function insideOf(cwd, value) {
-  let root;
+/** 심볼릭 링크를 따라가도 부서나 팀원의 작업 폴더 안인지 확인한다. 상대 경로는 부서 폴더 기준이다. */
+function insideOf(folders, value) {
   let file;
-  try { root = fs.realpathSync(cwd); file = fs.realpathSync(path.resolve(root, value || '')); } catch { throw new HttpError(404, '파일이 없습니다.'); }
-  if (file !== root && !file.startsWith(root + path.sep)) throw new HttpError(403, '작업 폴더 밖의 파일은 열 수 없습니다.');
-  return { root, file };
+  try { file = fs.realpathSync(path.resolve(folders[0], value || '')); } catch { throw new HttpError(404, '파일이 없습니다.'); }
+  const real = folders.map((f) => { try { return fs.realpathSync(f); } catch { return null; } }).filter(Boolean);
+  if (!real.some((root) => file === root || file.startsWith(root + path.sep))) throw new HttpError(403, '작업 폴더 밖의 파일은 열 수 없습니다.');
+  return { file };
 }
 
 function folder(value, create = false) {
@@ -422,7 +485,7 @@ function folder(value, create = false) {
   return path.resolve(dir);
 }
 
-const pickRole = ({ name, brief, engine, model, effort, speed, perm, enabled }) => ({ name, brief, engine, model, effort, speed, perm, enabled });
+const pickRole = ({ name, brief, engine, model, effort, speed, perm, enabled, cwd }) => ({ name, brief, engine, model, effort, speed, perm, enabled, cwd });
 
 function rolesFrom(input, whole = true) {
   if (!Array.isArray(input) || input.length > 20) throw bad('팀 구성이 올바르지 않습니다.');
@@ -443,6 +506,7 @@ function rolesFrom(input, whole = true) {
       speed: r.engine !== 'agy' && ['standard', 'fast'].includes(r.speed) ? r.speed : '',
       perm: PERMS[r.perm] ? r.perm : 'edit',
       enabled: kind === 'master' || r.enabled !== false,
+      cwd: r.cwd && !r.paneId ? folder(r.cwd) : null, // 비어 있으면 부서 폴더
       sessionId: null, turns: 0,
     };
   });

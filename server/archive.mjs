@@ -224,7 +224,7 @@ export class Archives {
         const engine = this.engines.list().find((e) => e.id === s.agent);
         sessions.push({ who: s.who, agent: s.agent, id: s.id, state, copy, files, cli: !engine || engine.ok });
       }
-      const missing = [...new Set([tab.cwd, ...tab.panes.map((p) => p.cwd)])].filter((dir) => dir && !isDir(dir));
+      const missing = [...new Set([tab.cwd, ...tab.panes.map((p) => p.cwd), ...(tab.dept?.roles || []).map((r) => r.cwd)])].filter((dir) => dir && !isDir(dir));
       report.push({
         id: tab.id, name: tab.name, cwd: tab.cwd, dept: Boolean(tab.dept), sessions, missing,
         problem: !tab.cwd || !isDir(tab.cwd) ? '작업 폴더가 없어 되살릴 수 없습니다.' : null,

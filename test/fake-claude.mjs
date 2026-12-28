@@ -10,7 +10,7 @@ const input = fs.readFileSync(0, 'utf8');
 const system = arg('--append-system-prompt') || '';
 const session = arg('--resume') || arg('--session-id');
 const isMaster = system.includes('너는 이 부서를 지휘한다');
-if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, `${JSON.stringify({ args, input, system, session, isMaster, resumed: Boolean(arg('--resume')) })}\n`);
+if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, `${JSON.stringify({ args, cwd: process.cwd(), input, system, session, isMaster, resumed: Boolean(arg('--resume')) })}\n`);
 const out = (event) => console.log(JSON.stringify(event));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const delay = Number(process.env.FAKE_DELAY || 10);

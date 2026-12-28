@@ -4,6 +4,7 @@ const opened = new Map(); // 부서 → 펼친 폴더
 
 /** 작업 폴더를 나무 모양으로 보여 주는 세로 칸. 폴더는 펼칠 때 읽는다. */
 export function fileTree(deptId, { onFile, onHide }) {
+  let base = ''; // 부서 폴더는 빈 문자열, 폴더가 다른 팀원은 전체 경로
   const open = opened.get(deptId) || new Set(['']);
   opened.set(deptId, open);
   const dirs = new Map();
@@ -11,13 +12,14 @@ export function fileTree(deptId, { onFile, onHide }) {
   let stamp = '';
   const tree = h('div.tree', { role: 'tree', 'aria-label': '작업 폴더' });
   const hidden = h('input', { type: 'checkbox', onchange: () => load() });
+  const pick = h('select', { 'aria-label': '작업 폴더 고르기', hidden: true, onchange: () => { base = pick.value; open.add(base); load(); } });
   const root = h('aside.files-pane', { 'aria-label': '파일 탐색기' },
     h('header', h('b', '파일'), h('button.icon', { onclick: act(load), 'aria-label': '파일 다시 읽기', title: '다시 읽기' }, '↻'), h('button.icon', { onclick: onHide, 'aria-label': '파일 탐색기 숨기기', title: '숨기기' }, '✕')),
-    tree, h('label.check', hidden, '숨긴 파일 보기'));
+    pick, tree, h('label.check', hidden, '숨긴 파일 보기'));
 
   const read = async (path) => { dirs.set(path, await api('GET', `/api/depts/${deptId}/files?path=${encodeURIComponent(path)}${hidden.checked ? '&hidden=1' : ''}`)); };
   async function load() {
-    await Promise.all([...open].map((path) => read(path).catch((error) => { if (path) { open.delete(path); dirs.delete(path); } else dirs.set('', { entries: [], error: error.message }); })));
+    await Promise.all([...open].map((path) => read(path).catch((error) => { if (path !== base) { open.delete(path); dirs.delete(path); } else dirs.set(path, { entries: [], error: error.message }); })));
     draw();
   }
 
@@ -48,7 +50,7 @@ export function fileTree(deptId, { onFile, onHide }) {
       }
       if (dir.cut) rows.push(h('p.hint', '앞의 1,000개만 보여 줍니다.'));
     };
-    level('', 0);
+    level(base, 0);
     tree.replaceChildren(...rows);
     tree.scrollTop = top;
     if (focused) [...tree.children].find((n) => n.dataset.path === focused)?.focus();
@@ -60,7 +62,11 @@ export function fileTree(deptId, { onFile, onHide }) {
     update(dept) {
       changed = new Map();
       for (const p of dept.prompts) for (const f of p.files) changed.set(f, dept.roles.find((r) => r.id === p.to)?.name || p.to);
-      const next = `${dept.cwd} ${dept.prompts.filter((p) => p.endedAt).length} ${[...changed.keys()].join('\n')}`;
+      const roots = dept.roots.map((path, i) => [i ? path : '', `${path.split('/').pop()} · ${i ? dept.roles.filter((r) => r.cwd === path).map((r) => r.name).join(', ') : '부서 폴더'}`]);
+      if (!roots.some(([path]) => path === base)) base = '';
+      pick.replaceChildren(...roots.map(([path, label]) => h('option', { value: path, selected: path === base }, label)));
+      pick.hidden = roots.length < 2;
+      const next = `${dept.roots.join('\n')} ${dept.prompts.filter((p) => p.endedAt).length} ${[...changed.keys()].join('\n')}`;
       if (next !== stamp) { stamp = next; load(); }
     },
   };

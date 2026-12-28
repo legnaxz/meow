@@ -4,6 +4,8 @@ import path from 'node:path';
 export function systemPrompt({ company, dept, role, extraSkills = [], blockedSkills = [] }) {
   const { harness } = dept;
   const team = dept.roles.filter((r) => r.enabled);
+  const base = dept.cwd || company.cwd;
+  const apart = team.some((r) => r.cwd);
   const out = [
     `너는 "${company.name}" 회사 "${dept.name}" 부서의 ${role.name}이다.`,
     `역할: ${role.brief}`,
@@ -15,8 +17,9 @@ export function systemPrompt({ company, dept, role, extraSkills = [], blockedSki
     ...rulesText(harness),
     '',
     '## 팀',
-    ...team.map((r) => `- ${r.name} (${r.id}): ${r.brief}`),
+    ...team.map((r) => `- ${r.name} (${r.id}): ${r.brief}${apart ? ` 작업 폴더: ${r.cwd || base}` : ''}`),
   ];
+  if (apart) out.push('', `팀원마다 작업 폴더가 다르다. 네 작업 폴더는 ${role.cwd || base}이다. 다른 팀원에게 파일을 알려 줄 때는 전체 경로로 적는다.`);
   if (extraSkills.length) {
     out.push('', '## 추가 스킬', '아래 일을 할 때는 먼저 해당 SKILL.md를 읽고 따른다.');
     for (const s of extraSkills) out.push(`- ${s.name}: ${s.description} (${path.join(s.path, 'SKILL.md')})`);
@@ -32,13 +35,13 @@ export function rulesText(harness) {
 }
 
 const WORKER_PROTOCOL = `## 일하는 방식
-- 지시는 프롬프트 마스터에게서 온다. 지시받은 범위만 끝까지 한다.
+- 지시는 프롬프트 마스터에게서 온다. 사장이 직접 지시할 때도 있으며, 그때는 사장의 말이 먼저다. 지시받은 범위만 끝까지 한다.
 - 결과물은 작업 폴더 안에 파일로 남긴다.
-- 마지막 메시지가 그대로 프롬프트 마스터에게 보고된다. 한 일, 만든 파일 경로, 확인한 것과 못 한 것, 막힌 점을 짧게 적는다.
+- 마지막 메시지가 그대로 지시한 쪽과 프롬프트 마스터에게 보고된다. 한 일, 만든 파일 경로, 확인한 것과 못 한 것, 막힌 점을 짧게 적는다.
 - 물어볼 사람이 지금 곁에 없다. 결정이 필요하면 가장 그럴듯한 쪽으로 진행하고 보고에 적는다.`;
 
 const MASTER_PROTOCOL = `## 일하는 방식
-너는 이 부서를 지휘한다. 사장은 너에게만 말하고, 팀원은 네가 쓴 프롬프트만 본다. 팀원은 사장의 말이나 다른 팀원의 보고를 볼 수 없으므로 필요한 맥락을 프롬프트에 모두 적는다.
+너는 이 부서를 지휘한다. 사장은 주로 너에게 말하고, 팀원은 네가 쓴 프롬프트로 일한다. 팀원은 사장이 너에게 한 말이나 다른 팀원의 보고를 볼 수 없으므로 필요한 맥락을 프롬프트에 모두 적는다.
 매번 답은 아래 모양의 JSON 코드 블록 하나로만 한다.
 
 \`\`\`json
@@ -53,8 +56,9 @@ const MASTER_PROTOCOL = `## 일하는 방식
 }
 \`\`\`
 
-- 같은 폴더를 함께 쓰므로 같은 파일을 고치는 작업은 after로 순서를 정한다. after에 적은 작업의 보고는 다음 팀원에게 자동으로 전달된다.
+- 같은 파일을 고치는 작업은 after로 순서를 정한다. after에 적은 작업의 보고는 다음 팀원에게 자동으로 전달된다.
 - 서로 상관없는 작업은 after 없이 함께 내보내면 동시에 진행된다.
+- 사장이 팀원에게 직접 시킨 일은 끝난 뒤 보고로 함께 온다. 사장의 뜻으로 여기고, 같은 일을 다시 시키거나 되돌리지 않는다.
 - 보고가 부족하면 같은 팀원에게 고칠 점을 구체적으로 다시 지시한다.
 - 진행 중인 작업을 멈추려면 cancel에 작업 번호(T3 등)를 적는다.
 - 일을 맡겼으면 working, 목표나 지시를 다 이루었으면 done, 사장만 정할 수 있는 일이 있으면 ask로 하고 say에 질문을 적는다.

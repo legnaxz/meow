@@ -28,6 +28,7 @@ async function setup(t, { delay = 10, herdr = false } = {}) {
   const engines = new Engines({ PATH: `${bin}:${path.dirname(process.execPath)}`, stateDir: dir });
   Object.assign(engines.env, { FAKE_LOG: path.join(dir, 'log'), FAKE_DELAY: String(delay), CLAUDE_CONFIG_DIR: path.join(dir, 'claude') });
   const options = { stateDir: dir, port: 0, herdrSocket: path.join(dir, 'none.sock'), token: 'a'.repeat(48), engines };
+  if (desk) options.stopProcess = (pid) => { for (const p of desk.panes) if (p.front?.pid === pid) p.front = null; };
   let app = await startApp(options);
   t.after(async () => { await app.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   const call = async (method, url, body, headers = {}) => {
@@ -363,6 +364,62 @@ test('파일 탐색기는 작업 폴더 안만 보여 준다', async (t) => {
   assert.deepEqual((await list('path=src')).data.entries, [{ name: 'a.js', path: 'src/a.js', folder: false }]);
   assert.equal((await list('path=up')).status, 403);
   assert.equal((await list(`path=${encodeURIComponent('../')}`)).status, 403);
+});
+
+test('사장이 팀원에게 직접 시킨 일은 마스터를 거치지 않고, 다음 턴에 마스터가 안다', async (t) => {
+  const { call, dept, until, log } = await setup(t);
+  const id = await dept();
+  const sent = await call('POST', `/api/depts/${id}/command`, { text: '제목 글자를 키워라', to: 'coder' });
+  assert.equal(sent.status, 200);
+  const d = await until(id, (x) => x.prompts[0].status === 'done');
+  assert.deepEqual([d.prompts.length, d.prompts[0].no, d.prompts[0].from, d.prompts[0].to], [1, 'D1', 'boss', 'coder']);
+  assert.ok(log()[0].input.includes('[사장의 직접 지시 D1]\n제목 글자를 키워라'));
+  assert.equal(log().some((l) => l.isMaster), false);
+  await call('POST', `/api/depts/${id}/command`, { text: '이제 전체를 진행해', to: 'master' });
+  await until(id, (x) => x.status === 'done');
+  assert.ok(log().find((l) => l.isMaster).input.includes('사장이 코더에게 직접 시킨 일 D1'));
+  assert.equal((await call('POST', `/api/depts/${id}/command`, { text: 'x', to: '없음' })).status, 400);
+});
+
+test('폴더가 다른 터미널 세션들을 팀원으로 가져와 각자 폴더에서 이어 간다', async (t) => {
+  const { dir, desk, cwd, call, dept, until, log, app } = await setup(t, { herdr: true });
+  const space = app.store.companies[0].herdrId;
+  const [one, two] = ['one', 'two'].map((n) => { const p = path.join(dir, n); fs.mkdirSync(p); return p; });
+  fs.writeFileSync(path.join(two, 'note.md'), 'hi');
+  const { tab, pane } = desk.tab(space, '작업', cwd);
+  const open = (id, folder, value, status = 'idle') => Object.assign(desk.get(id), { cwd: folder, foreground_cwd: folder, agent: 'claude', agent_status: status, agent_session: { source: 'herdr:claude', agent: 'claude', kind: 'id', value }, front: { pid: 100 + desk.n, name: 'claude', argv: ['claude'], cmdline: 'claude' } });
+  open(pane, one, 'session-one');
+  const p2 = desk.pane(space, tab, two, { x: 50, y: 0, width: 50, height: 40 });
+  open(p2, two, 'session-two', 'working');
+  await app.syncHerdr();
+  const listed = (await call('GET', '/api/state')).data.companies[0].newTabs.find((x) => x.id === tab).sessions;
+  assert.deepEqual(listed.map((s) => [s.cwd, Boolean(s.problem)]), [[one, false], [two, true]]);
+  const roles = [...ROLE_PRESETS.map((r) => ({ ...r, engine: 'claude' })), { kind: 'custom', id: 'open1', name: '하나', brief: '이어서', paneId: pane }];
+  assert.equal((await call('POST', '/api/depts', { companyId: app.store.companies[0].id, name: 'x', goal: 'x', herdrTabId: tab, roles: [...roles, { kind: 'custom', name: '둘', brief: 'x', paneId: p2 }] })).status, 400, '일하는 중인 세션은 가져오지 않는다');
+  const id = await dept({ herdrTabId: tab, cwd, roles });
+  assert.ok(!desk.get(pane).front || desk.get(pane).front.argv.includes('watch'), '터미널 쪽은 끈다');
+  assert.equal(desk.get(p2).front.name, 'claude');
+
+  desk.get(p2).agent_status = 'done';
+  await app.syncHerdr();
+  let d = (await call('GET', `/api/depts/${id}`)).data;
+  assert.equal(d.openSessions.length, 1);
+  const added = (await call('POST', `/api/depts/${id}/roles`, { paneId: p2, name: '둘', brief: '이어서', perm: 'edit' })).data.id;
+  await call('POST', `/api/depts/${id}/command`, { text: '계속', to: 'open1' });
+  await call('POST', `/api/depts/${id}/command`, { text: '계속', to: added });
+  d = await until(id, (x) => x.prompts.length === 2 && x.prompts.every((p) => p.status === 'done'));
+  assert.deepEqual(log().map((l) => [l.cwd, l.session, l.resumed]).sort(), [[one, 'session-one', true], [two, 'session-two', true]]);
+  assert.deepEqual(d.roots, [cwd, one, two]);
+  assert.deepEqual((await call('GET', `/api/depts/${id}/files?path=${encodeURIComponent(two)}`)).data.entries.map((e) => e.path), [path.join(two, 'note.md')]);
+  assert.equal((await call('GET', `/api/depts/${id}/file?path=${encodeURIComponent(path.join(two, 'note.md'))}`)).data.text, 'hi');
+  assert.equal((await call('GET', `/api/depts/${id}/files?path=${encodeURIComponent(dir)}`)).status, 403);
+
+  const { id: box } = (await call('POST', `/api/companies/${app.store.companies[0].id}/archive`)).data;
+  assert.ok((await call('POST', `/api/archives/${box}/restore`, {})).data.results.every((r) => r.ok));
+  d = (await call('GET', `/api/depts/${id}`)).data;
+  assert.deepEqual(d.roles.filter((r) => r.cwd).map((r) => [r.cwd, r.sessionId]), [[one, 'session-one'], [two, 'session-two']]);
+  await call('POST', `/api/depts/${id}/roles/${added}`, { cwd: '' });
+  assert.equal((await call('GET', `/api/depts/${id}`)).data.roles.find((r) => r.id === added).sessionId, null, '폴더를 바꾸면 새 세션');
 });
 
 test('접속 토큰, 다른 사이트, 다른 주소를 막는다', async (t) => {

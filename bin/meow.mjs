@@ -51,6 +51,7 @@ const commands = {
     const alive = await health();
     if (!alive) return console.log('꺼져 있습니다.');
     process.kill(alive.pid, 'SIGTERM');
+    for (let i = 0; i < 40 && await health(); i++) await new Promise((resolve) => setTimeout(resolve, 200)); // 세션을 정리할 시간
     console.log('서버를 껐습니다.');
   },
   async open() {

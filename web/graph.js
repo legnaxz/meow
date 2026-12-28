@@ -18,7 +18,8 @@ export function renderGraph(dept, { selected, onSelect }) {
   const edges = edgesOf(dept, lead, team);
   const links = edges.filter((e) => e.kind === 'after');
   const orders = dept.prompts.filter((p) => p.kind === 'order').length;
-  const tasks = dept.prompts.filter((p) => p.kind === 'task');
+  const tasks = dept.prompts.filter((p) => p.kind === 'task' && !p.direct);
+  const direct = edges.filter((e) => e.kind === 'direct');
 
   const layout = () => {
     const width = root.clientWidth;
@@ -28,7 +29,7 @@ export function renderGraph(dept, { selected, onSelect }) {
     let height;
     if (narrow) {
       const gap = 44;
-      nodes.forEach((n, i) => { const x = n.boss || n.lead ? 0 : 56; place.set(n.id, { x, y: 4 + i * (H + gap), w: width - x, h: H }); });
+      nodes.forEach((n, i) => { const x = n.boss || n.lead ? 0 : 56; place.set(n.id, { x, y: 4 + i * (H + gap), w: width - x - (direct.length ? 20 : 0), h: H }); });
       height = nodes.length * (H + gap) - gap + 8;
     } else {
       const top = 62;
@@ -37,7 +38,7 @@ export function renderGraph(dept, { selected, onSelect }) {
       const w = Math.min(240, width * 0.27);
       const bossW = Math.min(120, width * 0.13);
       const tall = Math.max(team.length * step - 22, 220);
-      height = top + tall + 14;
+      height = top + tall + (direct.length ? 34 : 14);
       const mid = top + tall / 2 - H / 2;
       place.set('boss', { x: 8, y: mid, w: bossW, h: H });
       place.set(lead.id, { x: bossW + 48, y: mid, w: w * 0.92, h: H });
@@ -82,13 +83,21 @@ export function renderGraph(dept, { selected, onSelect }) {
         const y2 = b.y + H * 0.32;
         kit.add('circle', { cx: x, cy: y1, r: 2, class: 'd-solid' });
         draw(edge, `M${x},${y1} H${out} V${y2} H${b.x + b.w}`);
+      } else if (edge.kind === 'direct') {
+        // 마스터를 거치지 않은 선은 아래로 돌아 팀원의 아래쪽으로 들어간다.
+        if (narrow) draw(edge, `M${a.x + a.w},${a.y + H / 2} H${width - 6} V${b.y + H * 0.7} H${b.x + b.w}`);
+        else {
+          const y = b.y + H * 0.82;
+          draw(edge, `M${a.x + 14},${a.y + H} V${height - 8} H${b.x - 18} V${y} H${b.x}`);
+          label(edge, place.get(lead.id).x + place.get(lead.id).w + 52, y + 13, b.x - place.get(lead.id).x - place.get(lead.id).w - 76);
+        }
       } else if (narrow) {
         const y = edge.from === 'boss' ? b.y : b.y + H / 2;
         draw(edge, edge.from === 'boss' ? `M24,${a.y + H} V${y}` : `M24,${a.y + H} V${y} H${b.x}`);
         label(edge, (edge.from === 'boss' ? 0 : b.x) + 38, b.y - 7, b.w - 50);
       } else if (edge.from === 'boss') {
         draw(edge, `M${a.x + a.w},${a.y + H / 2} H${b.x}`);
-        label(edge, a.x, a.y + H + 34, b.x + b.w - a.x);
+        label(edge, a.x + (direct.length ? 24 : 0), a.y + H + 34, b.x + b.w - a.x - 24);
       } else {
         const x1 = a.x + a.w;
         const y1 = a.y + H / 2;
@@ -108,13 +117,17 @@ export function renderGraph(dept, { selected, onSelect }) {
 
 function edgesOf(dept, lead, team) {
   const orders = dept.prompts.filter((p) => p.kind === 'order');
-  const tasks = dept.prompts.filter((p) => p.kind === 'task');
+  const tasks = dept.prompts.filter((p) => p.kind === 'task' && !p.direct);
   const make = (from, to, list, label) => {
     const last = list.find((p) => p.status === 'running') || list.find((p) => p.status === 'queued') || list.at(-1);
     return { key: `${from}>${to}`, from, to, last, count: list.length, state: last?.status || 'unused', label };
   };
   const edges = [make('boss', lead.id, orders, '사장에서 프롬프트 마스터로')];
   for (const role of team) edges.push(make(lead.id, role.id, tasks.filter((p) => p.to === role.id), `프롬프트 마스터에서 ${role.name}(으)로`));
+  for (const role of team) {
+    const list = dept.prompts.filter((p) => p.direct && p.to === role.id);
+    if (list.length) edges.push({ ...make('boss', role.id, list, `사장에서 ${role.name}(으)로 직접`), kind: 'direct' });
+  }
   // 앞 팀원의 보고가 다음 팀원의 프롬프트에 들어간 경우
   const links = new Map();
   for (const task of tasks.slice(-20)) {
@@ -136,6 +149,6 @@ function card(n, dept, selected, onSelect) {
     onclick: () => onSelect({ node: n.id }), 'aria-label': `${n.name}, ${STATUS[state] || '아직 시작 전'}`,
   },
   h('span.top', h('i.mark'), h('b', n.name), h('em', STATUS[state] || '시작 전')),
-  h('small', `${n.engine}${n.model ? ` · ${n.model}` : ''}${n.effort ? ` · ${n.effort}` : ''}`),
+  h('small', `${n.engine}${n.cwd ? ` · ${n.cwd.split('/').pop()}/` : ''}${n.model ? ` · ${n.model}` : ''}${n.effort ? ` · ${n.effort}` : ''}`),
   h('small', n.activity || (stale ? `다음 턴부터 하네스 v${dept.harness.version}` : n.sessionId ? `세션 ${n.sessionId.slice(0, 8)}` : '세션 없음')));
 }
