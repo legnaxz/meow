@@ -62,12 +62,12 @@ export function renderGraph(dept, { selected, onSelect }) {
       kit.dim(center(chief), center(role), 22, [chief.y, role.y], `프롬프트 ${tasks.length} · 완료 ${tasks.filter((t) => t.status === 'done').length}`);
     }
 
-    const draw = (edge, d) => kit.add('path', { d, class: `edge ${edge.state}${selected?.edge === edge.key ? ' picked' : ''}`, 'marker-end': edge.state === 'unused' ? null : kit.arrow });
+    const draw = (edge, d) => kit.add('path', { d, class: `edge ${edge.state}`, 'marker-end': edge.state === 'unused' ? null : kit.arrowFor(edge.state) });
     const label = (edge, x, y, w) => {
       if (!edge.last) return;
-      labels.append(h(`button.callout.${edge.state}${selected?.edge === edge.key ? '.picked' : ''}`, {
+      labels.append(h(`button.callout.${edge.state}`, {
         style: `left:${x}px;top:${y}px;max-width:${w}px`, title: edge.last.title,
-        'aria-label': `${edge.label}: ${edge.last.title}, ${STATUS[edge.last.status]}`, onclick: () => onSelect({ edge: edge.key }),
+        'aria-label': `${edge.label}: ${edge.last.title}, ${STATUS[edge.last.status]}`, onclick: () => onSelect({ node: edge.to, prompt: edge.last.id }),
       }, edge.last.no && h('i', edge.last.no), h('span', edge.last.title), edge.count > 1 && h('small', `총 ${edge.count}`)));
     };
     let lane = 0;
@@ -145,7 +145,7 @@ function card(n, dept, selected, onSelect) {
   const last = mine.at(-1);
   const state = n.busy ? 'running' : mine.some((p) => LIVE.includes(p.status)) ? 'queued' : last?.status || 'unused';
   const stale = n.sessionId && n.harnessSeen !== dept.harness.version;
-  return h(`button.node.${state}${n.lead ? '.lead' : ''}${selected?.node === n.id ? '.picked' : ''}`, {
+  return h(`button.node.k-${n.kind}.${state}${n.lead ? '.lead' : ''}${selected?.node === n.id ? '.picked' : ''}`, {
     onclick: () => onSelect({ node: n.id }), 'aria-label': `${n.name}, ${STATUS[state] || '아직 시작 전'}`,
   },
   h('span.top', h('i.mark'), h('b', n.name), h('em', STATUS[state] || '시작 전')),

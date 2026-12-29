@@ -14,12 +14,15 @@ export function sheet() {
   };
   const arrow = `url(#arrow${n})`;
   const kit = {
+    arrowFor: (state) => `url(#arrow${n}-${state})`,
     root, add, arrow, hatch: `url(#hatch${n})`,
     clear() {
       root.replaceChildren();
       const defs = add('defs', {});
-      const marker = add('marker', { id: `arrow${n}`, viewBox: '0 0 10 10', refX: 10, refY: 5, markerWidth: 8, markerHeight: 8, orient: 'auto-start-reverse', markerUnits: 'userSpaceOnUse' }, defs);
-      add('path', { d: 'M0,1.7 L10,5 L0,8.3 z', class: 'd-solid' }, marker);
+      for (const state of ['', '-queued', '-running', '-done', '-failed', '-cancelled']) {
+        const marker = add('marker', { id: `arrow${n}${state}`, viewBox: '0 0 10 10', refX: 10, refY: 5, markerWidth: 8, markerHeight: 8, orient: 'auto-start-reverse', markerUnits: 'userSpaceOnUse' }, defs);
+        add('path', { d: 'M0,1.7 L10,5 L0,8.3 z', class: `d-solid s${state}` }, marker);
+      }
       const pattern = add('pattern', { id: `hatch${n}`, width: 5, height: 5, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' }, defs);
       add('line', { x1: 0, y1: 0, x2: 0, y2: 5, class: 'd-hatch' }, pattern);
     },
