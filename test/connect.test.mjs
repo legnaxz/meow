@@ -234,6 +234,7 @@ test('구글 드라이브: 로그인, 허용한 폴더만 읽기, 만료', async
   const at = `http://127.0.0.1:${server.address().port}/`;
   const a = await meow(t, { googleUrls: { auth: `${at}auth`, token: `${at}token`, revoke: `${at}revoke`, api: at } });
   assert.equal((await a.call('POST', '/api/google/connect', { clientId: 'wrong' })).status, 400);
+  assert.equal((await a.call('POST', '/api/google/connect', {})).status, 400, '처음에는 연결 파일이 있어야 한다');
   const start = new URL((await a.call('POST', '/api/google/connect', { clientId: '1-a.apps.googleusercontent.com', clientSecret: 's' })).data.url);
   assert.match(start.searchParams.get('scope'), /drive\.readonly$/);
   challenge = start.searchParams.get('code_challenge');
@@ -253,6 +254,37 @@ test('구글 드라이브: 로그인, 허용한 폴더만 읽기, 만료', async
   a.app.google.access = null;
   await assert.rejects(box.read('메모.txt', 'text'), /다시 연결/);
   assert.equal((await a.info()).google.connected, false);
+  // 한 번 준비하면 연결을 끊어도 다음에는 로그인만 한다.
+  await a.call('POST', '/api/google/disconnect');
+  assert.equal(new URL((await a.call('POST', '/api/google/connect', {})).data.url).searchParams.get('client_id'), '1-a.apps.googleusercontent.com');
+});
+
+test('구글 드라이브: 새로 받은 연결 파일만 찾아 로그인 화면을 연다', async (t) => {
+  const downloads = fs.mkdtempSync(path.join(os.tmpdir(), 'meow-d-'));
+  t.after(() => fs.rmSync(downloads, { recursive: true, force: true }));
+  const put = (name, id, key = 'installed') => fs.writeFileSync(path.join(downloads, name), JSON.stringify({ [key]: { client_id: `${id}.apps.googleusercontent.com`, client_secret: 's' } }));
+  put('client_secret_old.json', '1-old');
+  fs.utimesSync(path.join(downloads, 'client_secret_old.json'), 1, 1);
+  await new Promise((r) => setTimeout(r, 1100));
+  const opened = [];
+  const a = await meow(t, { google: { downloads, openUrl: (url) => opened.push(new URL(url)) } });
+  const state = async () => (await a.call('GET', '/api/google/link')).data.state;
+  assert.equal((await a.call('POST', '/api/google/expect', {}, { as: await pairPhone(a) })).status, 403);
+  await a.call('POST', '/api/google/expect');
+  put('other.json', '2-x');
+  put('client_secret_web.json', '3-web', 'web');
+  fs.writeFileSync(path.join(downloads, 'client_secret_half.json'), '{"inst');
+  await new Promise((r) => setTimeout(r, 1200));
+  assert.equal(await state(), 'looking');
+  put('client_secret_new.json', '4-new');
+  await until(async () => await state() === 'login');
+  assert.deepEqual(opened.map((u) => u.searchParams.get('client_id')), ['4-new.apps.googleusercontent.com']);
+  assert.equal((await a.info()).google.client, true);
+  a.app.google.downloads = path.join(downloads, '없음');
+  await a.call('POST', '/api/google/expect');
+  await until(async () => await state() === 'blocked');
+  await a.call('DELETE', '/api/google/expect');
+  assert.equal(await state(), 'idle');
 });
 
 test('커밋 그래프: 작업 폴더의 브랜치와 병합', async (t) => {

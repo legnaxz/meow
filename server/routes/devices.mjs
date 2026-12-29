@@ -40,6 +40,9 @@ export default (ctx) => {
     'OWNER DELETE /api/data/:id': ({ id }) => plainErrors(() => { data.remove(id); broadcast({ type: 'state' }); }),
 
     'OWNER POST /api/google/connect': (_, body) => plainErrors(() => ({ url: google.begin(body, `http://127.0.0.1:${ctx.port}/google/callback`) })),
+    'OWNER POST /api/google/expect': () => { google.expect(`http://127.0.0.1:${ctx.port}/google/callback`); },
+    'OWNER DELETE /api/google/expect': () => google.forget(),
+    'OWNER GET /api/google/link': () => google.link,
     'OWNER POST /api/google/disconnect': async () => { await google.disconnect(); broadcast({ type: 'state' }); },
     'OWNER GET /api/google/folders': (_, __, query) => plainErrors(() => { const id = query.get('id') || 'root'; if (!/^[\w-]{4,200}$/.test(id)) throw bad('폴더가 올바르지 않습니다.'); return google.folders(id); }),
 

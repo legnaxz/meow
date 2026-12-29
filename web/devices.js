@@ -164,7 +164,8 @@ export function openData() {
         h('div.rows', of('drive').map((s) => h('div.row', dot(s.online), h('div', h('b', s.name)), h(s.online ? 'em.on' : 'em', s.online ? '연결됨' : '끊김'), drop(s)))),
         info.me.owner && h('div.actions.start',
           g.connected && h('button', { onclick: () => pickDrive() }, '드라이브 폴더 허용하기'),
-          h('button', { onclick: () => connectGoogle() }, g.connected ? '다른 계정으로 연결' : '구글 계정 연결'),
+          !g.connected && h('button', { onclick: () => connectGoogle(g) }, '구글 연결하기'),
+          g.client && h('button', { onclick: () => setupGoogle() }, '다른 계정 쓰기'),
           (g.connected || g.problem) && h('button', { onclick: act(async () => { await api('POST', '/api/google/disconnect'); await again(); }) }, '연결 끊기')),
         info.me.owner && g.folders.length > 0 && h('p.hint', '구글 드라이브 앱이 깔려 있어 로그인 없이도 고를 수 있습니다. 이때 구글 문서와 시트의 내용은 읽지 못합니다. ', g.folders.map((f) => h('button.link', { onclick: () => addFolder(f.path) }, `${f.account} 폴더에서 고르기`)))),
       h('section', h('h3', '페어링된 컴퓨터'),
@@ -205,23 +206,71 @@ export function pickDrive(done) {
   }, { wide: true });
 }
 
-function connectGoogle() {
-  modal('구글 계정 연결', (close) => {
-    const id = h('input', { required: !info.google.client, placeholder: info.google.client ? '저장된 값을 그대로 씁니다' : '….apps.googleusercontent.com', spellcheck: false, autocomplete: 'off' });
-    const secret = h('input', { type: 'password', autocomplete: 'off', placeholder: info.google.client ? '저장된 값을 그대로 씁니다' : '' });
-    const link = (href, label) => h('a', { href, target: '_blank', rel: 'noopener' }, label);
-    return h('form.body.guide', { onsubmit: (e) => {
-      e.preventDefault();
-      const tab = window.open('', '_blank'); // 누른 순간에 열어야 팝업으로 막히지 않는다
-      act(async () => { try { const { url } = await api('POST', '/api/google/connect', { clientId: id.value, clientSecret: secret.value }); if (tab) tab.location = url; else location.href = url; close(); } catch (error) { tab?.close(); throw error; } })();
-    } },
-      h('p', '드라이브를 읽을 열쇠를 내 구글 계정에서 한 번 만들어야 합니다. 로그인 정보는 이 컴퓨터에만 저장됩니다.'),
-      h('ol',
-        h('li', link('https://console.cloud.google.com/projectcreate', '구글 클라우드에서 프로젝트'), '를 만들고 ', link('https://console.cloud.google.com/apis/library/drive.googleapis.com', 'Google Drive API'), '를 켭니다.'),
-        h('li', link('https://console.cloud.google.com/auth/overview', 'Google 인증 플랫폼'), '에서 앱 이름을 정하고, 대상의 테스트 사용자에 내 이메일을 더합니다.'),
-        h('li', link('https://console.cloud.google.com/auth/clients/create', '클라이언트 만들기'), '에서 유형을 데스크톱 앱으로 골라 만든 뒤, 나온 값을 아래에 붙여 넣습니다.')),
-      h('label', '클라이언트 ID', id), h('label', '클라이언트 보안 비밀번호', secret),
-      h('p.hint', '읽기 권한만 요청합니다. 구글 앱이 테스트 상태이면 로그인이 7일마다 만료되어 다시 연결해야 합니다.'),
-      h('div.actions', h('button.primary', '구글에서 로그인')));
-  });
+// 구글이 자기 CLI 안내에 쓰는 개인 모드 주소 그대로다. Drive API를 켜고 데스크톱 앱 클라이언트를 만든다.
+const PERSONAL = 'https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true';
+const fail = (error) => toast(error.message, { error: true });
+
+/** 누르면 바로 구글이 열린다. 한 번 등록한 뒤로는 로그인 화면이고, 처음에는 등록 화면이다. */
+export function connectGoogle(google, done, changed = () => {}) {
+  const next = () => { changed(); pickDrive(done); };
+  if (google.client) loginGoogle().then(() => linked(() => true)).then((ok) => ok && next(), fail);
+  else setupGoogle(next);
+}
+
+async function loginGoogle(client = {}) {
+  const tab = window.open('', '_blank'); // 누른 순간에 열어야 팝업으로 막히지 않는다
+  try {
+    const { url } = await api('POST', '/api/google/connect', client);
+    if (tab) tab.location = url; else location.href = url;
+  } catch (error) { tab?.close(); throw error; }
+}
+
+/** 구글에서 로그인을 마칠 때까지 기다린다. */
+async function linked(alive, seen = () => {}) {
+  for (const until = Date.now() + 20 * 60_000; Date.now() < until && alive();) {
+    const link = await api('GET', '/api/google/link').catch(() => null);
+    if (!alive() || link?.state === 'idle') return false;
+    if (link?.state === 'connected') { if (open?.box.isConnected) await again(); toast('구글 드라이브를 연결했습니다. 쓸 폴더를 골라 주세요.'); return true; }
+    if (link) seen(link);
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  return false;
+}
+
+/** 계정마다 처음 한 번. 구글이 준 파일은 meow가 다운로드 폴더에서 찾아 로그인으로 잇는다. */
+function setupGoogle(next = () => pickDrive()) {
+  window.open(PERSONAL, '_blank', 'noopener');
+  const guide = h('div', { role: 'status' });
+  let state = '';
+  let gone = false;
+  const file = h('input', { type: 'file', accept: '.json,application/json', onchange: act(async () => {
+    const got = await file.files[0]?.text().then(JSON.parse).catch(() => null);
+    if (!got?.installed?.client_id) throw new Error('구글 연결 파일이 아닙니다. 유형을 데스크톱 앱으로 만든 뒤 받은 JSON 파일을 골라 주세요.');
+    await api('POST', '/api/google/connect', { clientId: got.installed.client_id, clientSecret: got.installed.client_secret });
+  }) });
+  const pick = (why) => h('label', why, file);
+  const draw = (link) => {
+    if (link.state === state) return;
+    state = link.state;
+    guide.replaceChildren(...(state === 'login' ? [
+      h('p', '구글 로그인 화면에서 드라이브 읽기를 허용해 주세요.'),
+      h('div.actions.start', h('button', { onclick: () => window.open(link.url, '_blank', 'noopener') }, '로그인 화면 열기')),
+    ] : [
+      h('p', '열린 구글 화면에서 만들기를 누르고 JSON을 다운로드하면 로그인 화면이 저절로 열립니다. 처음 한 번만 합니다.'),
+      state !== 'looking' ? pick(state === 'late' ? '받은 파일을 찾지 못했습니다. 직접 골라 주세요.' : '다운로드 폴더를 볼 수 없습니다. 받은 파일을 직접 골라 주세요.')
+        : h('details', h('summary', '넘어가지 않나요?'), pick('받은 JSON 파일')),
+      h('p.hint', h('a', { href: PERSONAL, target: '_blank', rel: 'noopener' }, '구글 화면 다시 열기')),
+    ]));
+  };
+  draw({ state: 'looking' });
+  const box = modal('구글 연결', () => h('div.body.guide', guide));
+  const alive = () => box.isConnected;
+  box.addEventListener('close', () => { if (!gone) api('DELETE', '/api/google/expect').catch(() => {}); });
+  api('POST', '/api/google/expect').then(() => linked(alive, draw)).then((ok) => {
+    if (!ok) return;
+    gone = true;
+    document.body.append(document.getElementById('toast'));
+    box.close(); box.remove();
+    next();
+  }).catch(fail);
 }
