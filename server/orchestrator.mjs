@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { newId } from './store.mjs';
-import { parseMaster, rulesText, systemPrompt } from './harness.mjs';
+import { guessQuestions, parseMaster, rulesText, systemPrompt } from './harness.mjs';
 import { listSkills } from './skills.mjs';
 
 const MAX_LOG = 300;
@@ -62,6 +62,7 @@ export class Orchestrator {
 
   command(dept, text) {
     const prompt = this.add(dept, { kind: 'order', from: 'boss', to: master(dept).id, title: text.split('\n')[0].slice(0, 60), text });
+    dept.ask = null;
     this.resume(dept);
     return prompt;
   }
@@ -217,7 +218,7 @@ export class Orchestrator {
         if (review) dept.prompts.splice(dept.prompts.indexOf(review), 1);
         return this.pump(dept);
       }
-      plan = outcome.ok ? parseMaster(outcome.text) || { say: outcome.text, status: 'ask', tasks: [], cancel: [], deliverables: [] } : null;
+      plan = outcome.ok ? parseMaster(outcome.text) || { say: outcome.text, status: 'ask', questions: [], tasks: [], cancel: [], deliverables: [] } : null;
     }
     if (!plan) {
       // 지시와 보고를 대기로 돌려 두고, 사장이 계속을 누르면 다시 보낸다.
@@ -235,6 +236,7 @@ export class Orchestrator {
 
   applyPlan(dept, plan, parent) {
     dept.masterStatus = plan.status;
+    dept.ask = plan.questions.length ? { id: parent.id, questions: plan.questions } : plan.status === 'ask' ? { id: parent.id, questions: guessQuestions(plan.say), guessed: true } : null;
     for (const file of plan.deliverables) if (!dept.deliverables.includes(file)) dept.deliverables.push(file);
     for (const id of plan.cancel) { const p = find(dept, id); if (p && !p.direct) this.cancel(dept, p); }
     const created = plan.tasks.map((t) => {
@@ -379,6 +381,13 @@ function digest(dept, skip) {
   return `[지금까지의 진행]\n${past.map((p) => (p.kind === 'order'
     ? `- 사장의 지시: ${p.text.slice(0, 400)}${p.result ? `\n  네 답: ${p.result.slice(0, 300)}` : ''}`
     : `- ${p.no} ${nameOf(dept, p.to)} (${p.status}): ${p.title}. ${(p.result || p.error || '').slice(0, 400)}`)).join('\n')}`;
+}
+
+/** 사장이 아직 답하지 않은 질문. ask 칸이 생기기 전에 저장된 부서는 마지막 답에서 찾는다. */
+export function askOf(dept) {
+  if (dept.ask !== undefined || dept.masterStatus !== 'ask') return dept.ask || null;
+  const last = dept.prompts.filter((p) => ['order', 'review'].includes(p.kind) && p.result).at(-1);
+  return last ? { id: last.id, questions: guessQuestions(last.result), guessed: true } : null;
 }
 
 export function statusOf(dept) {

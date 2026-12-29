@@ -8,7 +8,7 @@ import { startApp } from '../server/app.mjs';
 import { Engines, agyPlan, claudePlan, codexPlan, parseAgy, parseCodex, parseCodexModels } from '../server/engines.mjs';
 import { treeOf } from '../server/archive.mjs';
 import { browse, places, search } from '../server/folders.mjs';
-import { parseMaster } from '../server/harness.mjs';
+import { guessQuestions, parseMaster } from '../server/harness.mjs';
 import { ROLE_PRESETS } from '../server/roles.mjs';
 import { fakeHerdr } from './fake-herdr.mjs';
 import { listSkills } from '../server/skills.mjs';
@@ -520,4 +520,27 @@ test('리서처의 Codex와 agy 인자, 프로필 목록 해석', () => {
   assert.match(system, /외부 브라우저는 연결되어 있지 않다/);
   assert.deepEqual(parseProfiles('[{"profileId":"Default"}]'), [{ id: 'Default', label: 'Default' }]);
   assert.deepEqual(parseProfiles('error: not logged in'), []);
+});
+
+test('마스터의 질문은 따로 모이고, 답하면 사라진다', async (t) => {
+  const s = await setup(t);
+  const id = await s.dept();
+  const ask = async (text) => { await s.call('POST', `/api/depts/${id}/command`, { text }); return s.until(id, (x) => x.status === 'waiting' && x.ask); };
+  const made = await ask('질문해');
+  assert.deepEqual(made.ask.questions, [{ question: '첫 시장은 어디로 할까요?', options: ['미국', '일본'] }, { question: '예산은 얼마인가요?', options: [] }]);
+  assert.equal((await s.call('GET', '/api/state')).data.companies[0].depts[0].asking, true);
+  const loose = await ask('섞어서질문');
+  assert.deepEqual(loose.ask.questions.map((q) => q.question), ['챔피언이 무엇인지 알려 주시겠어요?']);
+  assert.equal(loose.ask.guessed, true);
+  // 질문 칸이 생기기 전에 저장된 부서
+  delete s.app.store.depts.get(id).ask;
+  assert.equal((await s.call('GET', `/api/depts/${id}`)).data.ask.questions.length, 1);
+  await s.call('POST', `/api/depts/${id}/command`, { text: '미국으로 해' });
+  assert.equal((await s.call('GET', `/api/depts/${id}`)).data.ask, null);
+  assert.equal((await s.until(id, (x) => x.status === 'done')).ask, null);
+});
+
+test('질문 해석', () => {
+  assert.deepEqual(guessQuestions('보고입니다. 링크는 https://a.b/?x=1 입니다.\n- **어디로 갈까요?** 정해 주세요.\n2. 언제 할까?'), [{ question: '어디로 갈까요?', options: [] }, { question: '언제 할까?', options: [] }]);
+  assert.deepEqual(parseMaster('{"say":"x","status":"ask","questions":["하나?",{"question":"둘?","options":["a","a",3]},{"options":["b"]}]}').questions, [{ question: '하나?', options: [] }, { question: '둘?', options: ['a'] }]);
 });

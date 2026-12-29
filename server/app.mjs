@@ -8,7 +8,7 @@ import { expandHome, loadConfig, loginPath } from './config.mjs';
 import { ENGINE_IDS, Engines } from './engines.mjs';
 import * as folders from './folders.mjs';
 import { Herdr } from './herdr.mjs';
-import { Orchestrator, master } from './orchestrator.mjs';
+import { Orchestrator, askOf, master } from './orchestrator.mjs';
 import { profileFrom } from './aside.mjs';
 import { PERMS, ROLE_PRESETS, RULE_PRESETS } from './roles.mjs';
 import { listSkills } from './skills.mjs';
@@ -42,7 +42,7 @@ export async function startApp(overrides = {}) {
     const key = `${dept.herdrPaneId} ${state}`;
     if (reported.get(dept.id) === key) return;
     reported.set(dept.id, key);
-    herdr.report(dept.herdrPaneId, state, dept.pauseReason || dept.goal.slice(0, 80)).catch(() => reported.delete(dept.id));
+    herdr.report(dept.herdrPaneId, state, dept.pauseReason || (state === 'blocked' && askOf(dept)?.questions[0]?.question.slice(0, 80)) || dept.goal.slice(0, 80)).catch(() => reported.delete(dept.id));
   }
 
   // herdr는 셸만 떠 있는 창의 상태 보고를 곧 지운다. 탭에 작은 상황판을 띄워 두면 상태가 유지된다.
@@ -110,7 +110,7 @@ export async function startApp(overrides = {}) {
         const space = spaces.find((s) => s.id === c.herdrId);
         return {
           id: c.id, name: c.name, cwd: c.cwd, linked: Boolean(space),
-          depts: depts.map((d) => ({ id: d.id, name: d.name, status: d.status, goal: d.goal })),
+          depts: depts.map((d) => ({ id: d.id, name: d.name, status: d.status, goal: d.goal, asking: Boolean(askOf(d)) })),
           newTabs: (space?.tabs || []).filter((t) => !depts.some((d) => d.herdrTabId === t.id)).map((t) => ({ id: t.id, label: t.label, cwd: t.cwd, restored: archives.restoredTabs.has(t.id), sessions: openSessions(t.panes) })),
         };
       }),
@@ -249,7 +249,7 @@ export async function startApp(overrides = {}) {
 
     'GET /api/depts/:id': ({ id }) => {
       const dept = deptOf(id);
-      return { ...dept, cwd: cwdOf(dept), roots: rootsOf(dept), openSessions: openSessions(allPanes().filter((p) => p.tabId === dept.herdrTabId)), roles: dept.roles.map((r) => ({ ...r, busy: orchestrator.isRunning(dept, r) })) };
+      return { ...dept, ask: askOf(dept), cwd: cwdOf(dept), roots: rootsOf(dept), openSessions: openSessions(allPanes().filter((p) => p.tabId === dept.herdrTabId)), roles: dept.roles.map((r) => ({ ...r, busy: orchestrator.isRunning(dept, r) })) };
     },
 
     'DELETE /api/depts/:id': async ({ id }) => {

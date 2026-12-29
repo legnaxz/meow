@@ -14,6 +14,19 @@ export function h(spec, props, ...children) {
   return node;
 }
 
+const ICONS = { close: 'M4 4l8 8M12 4l-8 8', more: 'M3 8h.01M8 8h.01M13 8h.01', refresh: 'M13 8a5 5 0 1 1-1.5-3.6M13 2v3h-3' };
+/** 한 벌의 선 아이콘. 이름은 버튼의 aria-label이 맡는다. */
+export function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('class', `ico i-${name}`);
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', ICONS[name]);
+  svg.append(path);
+  return svg;
+}
+
 export async function api(method, url, body) {
   const res = await fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({}));
@@ -43,7 +56,7 @@ export const act = (fn) => async (event) => {
 export function modal(title, content, { wide = false } = {}) {
   const box = h(`dialog${wide ? '.wide' : ''}`, { 'aria-label': title });
   const close = () => { document.body.append(document.getElementById('toast')); box.close(); box.remove(); };
-  box.append(h('header', h('h2', title), h('button.icon', { onclick: close, 'aria-label': '닫기' }, '✕')), content(close));
+  box.append(h('header', h('h2', title), h('button.icon', { onclick: close, 'aria-label': '닫기' }, icon('close'))), content(close));
   box.addEventListener('cancel', (event) => { event.preventDefault(); close(); });
   document.body.append(box);
   box.showModal();
@@ -82,7 +95,7 @@ function inline(text) {
 
 export const time = (at) => (at ? new Date(at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false }) : '');
 export const STATUS = { queued: '대기', running: '진행 중', done: '완료', failed: '실패', cancelled: '취소' };
-export const DEPT_STATUS = { idle: '대기', running: '진행 중', waiting: '사장 답 필요', done: '완료', paused: '멈춤' };
+export const DEPT_STATUS = { idle: '대기', running: '진행 중', waiting: '지시 기다림', done: '완료', paused: '멈춤' };
 
 /** 오른쪽 클릭 메뉴. items는 [글자, 동작] 목록이고 빈 항목은 건너뛴다. */
 let closeMenu = null;

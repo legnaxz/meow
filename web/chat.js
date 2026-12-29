@@ -1,4 +1,4 @@
-import { act, api, h, rich, STATUS, time } from './dom.js';
+import { act, api, h, icon, rich, STATUS, time } from './dom.js';
 
 const SHOWN = 30;
 const LONG = 700;
@@ -37,7 +37,7 @@ export function openChat({ dept: first, id, prompt, fileButton, onSettings, onCl
   box.addEventListener('click', (e) => { if (e.target === box && outside) close(); });
 
   const settings = h('button', { onclick: () => { close(); onSettings(id); } }, '세션 설정');
-  const shut = h('button.icon', { onclick: close, 'aria-label': '닫기' }, '✕');
+  const shut = h('button.icon', { onclick: close, 'aria-label': '닫기' }, icon('close'));
   const title = h('div.who');
   head.append(title, settings, shut);
 
@@ -49,7 +49,7 @@ export function openChat({ dept: first, id, prompt, fileButton, onSettings, onCl
     input.placeholder = r.kind === 'master' ? '프롬프트 마스터에게 지시하기' : `${r.name}에게 직접 지시하기`;
     note.textContent = r.busy ? '지금 하는 일이 끝나면 이어서 처리합니다.' : dept.paused ? '부서가 멈춰 있습니다. 보내면 다시 움직입니다.' : r.kind === 'master' ? 'Enter로 보내고 Shift+Enter로 줄을 바꿉니다.' : 'Enter로 보냅니다. 결과는 프롬프트 마스터도 다음 턴에 압니다.';
     const list = dept.prompts.filter((p) => p.to === id && ['order', 'task', 'review'].includes(p.kind));
-    const next = JSON.stringify([all, r.name, r.busy, list]);
+    const next = JSON.stringify([all, r.name, r.busy, dept.ask, list]);
     if (next === drawn) return; // 고른 글자와 펼친 글을 지키려고 바뀐 때만 다시 그린다
     drawn = next;
     const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
@@ -74,6 +74,7 @@ export function openChat({ dept: first, id, prompt, fileButton, onSettings, onCl
         full && fold('s', '세션에 실제로 보낸 글', full)),
       steps.length > 0 && h('div.steps-log', steps.slice(-60).map((l) => h(`div.${l.kind}`, h('i', { 'aria-hidden': 'true' }, l.kind === 'text' ? '●' : l.kind === 'used-skill' ? '✦' : '$'), h('span', l.text.length > 600 ? `${l.text.slice(0, 600)}…` : l.text)))),
       p.result && h('div.out', rich(p.result)),
+      r.kind === 'master' && dept.ask?.id === p.id && dept.ask.questions.length > 0 && h('div.asked', h('b', '사장에게 묻는 질문'), dept.ask.questions.map((q) => h('p', q.question))),
       p.error && h('pre.err', p.error),
       p.files.length > 0 && h('div.files', p.files.map((f) => fileButton(f))),
       p.status === 'running' && h('div.live', h('i', { 'aria-hidden': 'true' }), h('span', '일하는 중')),

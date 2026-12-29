@@ -60,6 +60,7 @@ const MASTER_PROTOCOL = `## 일하는 방식
 \`\`\`json
 {
   "say": "사장에게 하는 말. 지금 무엇을 하는지 또는 결과가 무엇인지 짧게.",
+  "questions": [{ "question": "사장이 답할 질문 한 문장", "options": ["추천하는 답", "다른 답"] }],
   "status": "working | done | ask",
   "tasks": [
     { "id": "a", "to": "팀원 id", "title": "20자 이내 제목", "prompt": "팀원에게 줄 완결된 지시", "after": [] }
@@ -74,9 +75,25 @@ const MASTER_PROTOCOL = `## 일하는 방식
 - 사장이 팀원에게 직접 시킨 일은 끝난 뒤 보고로 함께 온다. 사장의 뜻으로 여기고, 같은 일을 다시 시키거나 되돌리지 않는다.
 - 보고가 부족하면 같은 팀원에게 고칠 점을 구체적으로 다시 지시한다.
 - 진행 중인 작업을 멈추려면 cancel에 작업 번호(T3 등)를 적는다.
-- 일을 맡겼으면 working, 목표나 지시를 다 이루었으면 done, 사장만 정할 수 있는 일이 있으면 ask로 하고 say에 질문을 적는다.
+- 일을 맡겼으면 working, 목표나 지시를 다 이루었으면 done, 사장만 정할 수 있는 일이 있으면 ask로 한다.
 - 최신 사실이나 외부 자료가 필요하면 리서처가 팀에 있을 때 먼저 맡기고, 그 결과가 필요한 작업에 after로 잇는다.
+- 사장에게 물을 것은 say에 섞지 말고 questions에만 적는다. status가 ask이면 반드시 하나 이상 적고, 물을 것이 없으면 빈 배열로 둔다. 꼭 필요한 것만 최대 3개 묻는다.
+- 사장은 팀의 보고와 파일을 읽지 않았다. 질문은 그것만 읽어도 무엇을 정하는지 알 수 있는 쉬운 한 문장으로 쓰고, 작업 번호나 팀 안에서만 쓰는 말은 풀어 쓴다. options에는 고를 만한 답을 추천하는 것부터 2~4개 적고, 고를 수 없는 질문이면 비운다.
+- 아직 답을 받지 못했고 여전히 필요한 질문은 다음 답에도 다시 적는다.
 - 팀에 없는 역할의 일은 가장 가까운 팀원에게 맡긴다.`;
+
+function questionsFrom(list) {
+  return (Array.isArray(list) ? list : []).map((q) => (typeof q === 'string' ? { question: q } : q || {})).filter((q) => typeof q.question === 'string' && q.question.trim()).slice(0, 5).map((q) => ({
+    question: q.question.trim().slice(0, 500),
+    options: [...new Set((Array.isArray(q.options) ? q.options : []).filter((o) => typeof o === 'string' && o.trim()).map((o) => o.trim().slice(0, 200)))].slice(0, 6),
+  }));
+}
+
+/** 질문을 따로 적지 않은 답에서 물음표로 끝나는 문장을 찾는다. */
+export function guessQuestions(say) {
+  const sentences = String(say || '').replace(/```[\s\S]*?```|\*\*|`/g, '').split(/\n|(?<=[.?!？])\s+/).map((s) => s.replace(/^\s*(?:[-*#>]+|\d+[.)])\s+/, '').trim());
+  return questionsFrom(sentences.filter((s) => /[?？]["')”’]*$/.test(s)));
+}
 
 /** 프롬프트 마스터의 답에서 JSON을 꺼낸다. 형식이 아니면 null. */
 export function parseMaster(text) {
@@ -91,6 +108,7 @@ export function parseMaster(text) {
     const strings = (list) => (Array.isArray(list) ? list.filter((x) => typeof x === 'string') : []);
     return {
       say: String(value.say || ''),
+      questions: questionsFrom(value.questions),
       status: ['working', 'done', 'ask'].includes(value.status) ? value.status : 'working',
       tasks: (Array.isArray(value.tasks) ? value.tasks : []).filter((t) => t?.prompt && t?.to).map((t) => ({
         ref: String(t.id || ''), to: String(t.to), title: String(t.title || t.prompt).slice(0, 60), prompt: String(t.prompt), after: strings(t.after),

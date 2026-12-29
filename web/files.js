@@ -1,4 +1,4 @@
-import { act, api, h } from './dom.js';
+import { act, api, h, icon } from './dom.js';
 
 const opened = new Map(); // 부서 → 펼친 폴더
 
@@ -14,7 +14,7 @@ export function fileTree(deptId, { onFile, onHide }) {
   const hidden = h('input', { type: 'checkbox', onchange: () => load() });
   const pick = h('select', { 'aria-label': '작업 폴더 고르기', hidden: true, onchange: () => { base = pick.value; open.add(base); load(); } });
   const root = h('aside.files-pane', { 'aria-label': '파일 탐색기' },
-    h('header', h('b', '파일'), h('button.icon', { onclick: act(load), 'aria-label': '파일 다시 읽기', title: '다시 읽기' }, '↻'), h('button.icon', { onclick: onHide, 'aria-label': '파일 탐색기 숨기기', title: '숨기기' }, '✕')),
+    h('header', h('b', '파일'), h('button.icon', { onclick: act(load), 'aria-label': '파일 다시 읽기', title: '다시 읽기' }, icon('refresh')), h('button.icon', { onclick: onHide, 'aria-label': '파일 탐색기 숨기기', title: '숨기기' }, icon('close'))),
     pick, tree, h('label.check', hidden, '숨긴 파일 보기'));
 
   const read = async (path) => { dirs.set(path, await api('GET', `/api/depts/${deptId}/files?path=${encodeURIComponent(path)}${hidden.checked ? '&hidden=1' : ''}`)); };

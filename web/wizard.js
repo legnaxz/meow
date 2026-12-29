@@ -1,4 +1,4 @@
-import { act, api, h, modal } from './dom.js';
+import { act, api, h, icon, modal } from './dom.js';
 import { folderField } from './folders.js';
 
 const STEPS = ['목표', '팀', '하네스', '스킬'];
@@ -145,7 +145,7 @@ export function roleControls(state, r, changed = () => {}, { perm = true, engine
     box.replaceChildren(
       ...(choose ? [field('엔진', select('engine', state.engines.map((e) => [e.id, `${e.label}${e.ok ? '' : ' (없음)'}`]), '엔진', () => { r.model = ''; r.effort = ''; r.speed = ''; typing = false; }))] : []),
       field('모델', custom
-        ? h('span.typed', typed, h('button.icon', { 'aria-label': '모델 목록으로', onclick: () => { r.model = ''; typing = false; draw(); changed(); } }, '✕'))
+        ? h('span.typed', typed, h('button.icon', { 'aria-label': '모델 목록으로', onclick: () => { r.model = ''; typing = false; draw(); changed(); } }, icon('close')))
         : select('model', [['', '기본값'], ...engine.models.map((m) => [m.id, m.label]), ['\u0000', '직접 입력']], '모델', (v) => { typing = v === '\u0000'; })),
       field('effort', select('effort', [['', '기본값'], ...efforts.map((e) => [e, e])], 'effort')),
       field('속도', select('speed', [['', engine.speeds.length ? '기본값' : '옵션 없음'], ...speeds.map((s) => [s, { standard: '표준', fast: '빠르게' }[s]])], '속도')),
@@ -163,7 +163,7 @@ export function roleControls(state, r, changed = () => {}, { perm = true, engine
     const typed = h('input', { value: r.browser || '', placeholder: '프로필 번호', 'aria-label': `${r.name} Aside 프로필 번호`, spellcheck: false, onchange: (e) => { r.browser = e.target.value.trim(); naming = false; draw(); changed(); } });
     return [
       field('외부 브라우저', custom
-        ? h('span.typed', typed, h('button.icon', { 'aria-label': '프로필 목록으로', onclick: () => { r.browser = ''; naming = false; draw(); changed(); } }, '✕'))
+        ? h('span.typed', typed, h('button.icon', { 'aria-label': '프로필 목록으로', onclick: () => { r.browser = ''; naming = false; draw(); changed(); } }, icon('close')))
         : select('browser', [['', '쓰지 않음'], ...profiles.map((p) => [p.id, `Aside ${p.label}`]), ['\u0000', '직접 입력']], '외부 브라우저', (v) => { naming = v === '\u0000'; })),
       h('p.hint', ok ? '' : 'Aside CLI를 찾지 못했습니다. ', h('a', { href: 'https://docs.aside.com/help/developers', target: '_blank', rel: 'noreferrer' }, 'Aside 설치 안내'),
         '. 평소 쓰는 프로필 대신 리서치용 프로필을 새로 만들고, 조사에 필요한 사이트만 로그인하세요. 리서처는 그 프로필로 페이지를 읽기만 합니다.'),
@@ -180,7 +180,7 @@ export function ruleEditor(rules, changed = () => {}) {
       ...rules.map((r, i) => h(`div.rule${r.on ? '' : '.off'}`,
         h('input', { type: 'checkbox', checked: r.on, 'aria-label': '규칙 사용', onchange: (e) => { r.on = e.target.checked; changed(); draw(); } }),
         h('textarea', { value: r.text, rows: 1, 'aria-label': `규칙 ${i + 1}`, oninput: (e) => { r.text = e.target.value; changed(); } }),
-        h('button.icon', { 'aria-label': '규칙 지우기', onclick: () => { rules.splice(i, 1); changed(); draw(); } }, '✕'))),
+        h('button.icon', { 'aria-label': '규칙 지우기', onclick: () => { rules.splice(i, 1); changed(); draw(); } }, icon('close')))),
       h('button', { onclick: () => { rules.push({ text: '', on: true }); changed(); draw(true); } }, '규칙 추가'));
     if (focusLast) [...box.querySelectorAll('textarea')].pop()?.focus();
   };

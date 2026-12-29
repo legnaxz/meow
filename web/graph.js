@@ -140,15 +140,16 @@ function edgesOf(dept, lead, team) {
 }
 
 function card(n, dept, selected, onSelect) {
-  if (n.boss) return h('div.node.boss', h('b', n.name), h('small', `하네스 v${dept.harness.version}`));
+  if (n.boss) return h(`div.node.boss${dept.ask ? '.waiting' : ''}`, h('b', n.name), h('small', dept.ask ? '답할 차례' : `하네스 v${dept.harness.version}`));
   const mine = dept.prompts.filter((p) => p.to === n.id && ['task', 'order', 'review'].includes(p.kind));
   const last = mine.at(-1);
-  const state = n.busy ? 'running' : mine.some((p) => LIVE.includes(p.status)) ? 'queued' : last?.status || 'unused';
+  const state = n.lead && dept.ask && !n.busy ? 'waiting' : n.busy ? 'running' : mine.some((p) => LIVE.includes(p.status)) ? 'queued' : last?.status || 'unused';
+  const label = state === 'waiting' ? '답 기다림' : STATUS[state] || '시작 전';
   const stale = n.sessionId && n.harnessSeen !== dept.harness.version;
   return h(`button.node.k-${n.kind}.${state}${n.lead ? '.lead' : ''}${selected?.node === n.id ? '.picked' : ''}`, {
-    onclick: () => onSelect({ node: n.id }), 'aria-label': `${n.name}, ${STATUS[state] || '아직 시작 전'}`,
+    onclick: () => onSelect({ node: n.id }), 'aria-label': `${n.name}, ${label}`,
   },
-  h('span.top', h('i.mark'), h('b', n.name), h('em', STATUS[state] || '시작 전')),
+  h('span.top', h('i.mark'), h('b', n.name), h('em', label)),
   h('small', `${n.engine}${n.cwd ? ` · ${n.cwd.split('/').pop()}/` : ''}${n.model ? ` · ${n.model}` : ''}${n.effort ? ` · ${n.effort}` : ''}`),
   h('small', n.activity || (stale ? `다음 턴부터 하네스 v${dept.harness.version}` : n.sessionId ? `세션 ${n.sessionId.slice(0, 8)}` : '세션 없음')));
 }
