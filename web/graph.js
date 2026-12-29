@@ -6,6 +6,7 @@ const LIVE = ['queued', 'running'];
 const GAP = 16;
 const CARD = 208; // 팀원 카드의 가장 좁은 폭
 const H = 84; // 카드 높이. 이름 줄과 마지막 프롬프트 한 줄만 담는다
+const TONES = ['direct', 'done', 'cancelled', 'failed', 'queued', 'running', 'unused']; // 상태마다 제 길로 다녀 색이 다른 선이 겹치지 않는다
 const RANK = ['unused', 'cancelled', 'done', 'failed', 'queued', 'running']; // 뒤에 있을수록 위에 그린다
 
 let watch; // 그래프는 자주 새로 그리므로, 앞 그래프의 크기 감시를 끊고 하나만 둔다
@@ -41,7 +42,7 @@ export function renderGraph(dept, { selected, onSelect, onHarness }) {
     const pane = root.parentElement;
     const width = pane?.clientWidth;
     if (!width) return;
-    const plan = width < 640 ? stacked(width, dept, lead, team) : chart(width, lead, team, links.length);
+    const plan = width < 520 ? stacked(width, dept, lead, team, edges) : chart(width, lead, team, links.length, edges);
     root.style.width = `${plan.width}px`;
     root.style.height = `${plan.height}px`;
     for (const [id, p] of plan.place) {
@@ -63,7 +64,7 @@ export function renderGraph(dept, { selected, onSelect, onHarness }) {
 }
 
 /** 넓은 화면: 위에 사장, 마스터, 하네스를 두고 팀원을 아래 줄에 채운다. */
-function chart(full, lead, team, links) {
+function chart(full, lead, team, links, edges) {
   const n = Math.max(team.length, 1);
   const most = Math.max(1, Math.floor((full + GAP) / (CARD + GAP)));
   const cols = Math.ceil(n / Math.ceil(n / most));
@@ -72,17 +73,21 @@ function chart(full, lead, team, links) {
   const width = Math.min(full, Math.max(cols * (w + GAP) - GAP, 960));
   const lanes = Math.min(links, 5);
   const under = lanes ? 8 + lanes * 6 : 0;
-  const between = 44 + under;
+  const between = 52 + under;
 
   const place = new Map();
-  const chief = Math.min(340, width * 0.38);
-  const side = Math.min(248, width * 0.26);
+  const narrow = width < 640; // 셋을 한 줄에 놓을 수 없으면 마스터를 다음 줄로 내린다
+  const chief = Math.min(340, width * (narrow ? 0.6 : 0.38));
+  const side = narrow ? (width - GAP) / 2 : Math.min(248, width * 0.26);
   const span = Math.min(112, (width - chief) / 2 - side);
   const x0 = (width - chief) / 2;
-  place.set('boss', { x: x0 - span - side, y: 1, w: side, h: H });
-  place.set(lead.id, { x: x0, y: 1, w: chief, h: H });
-  place.set('harness', { x: x0 + chief + span, y: 1, w: side, h: H });
-  const top = (row) => 1 + H + 48 + row * (H + between);
+  const y0 = narrow ? 1 + 58 + 24 : 1;
+  place.set('boss', { x: narrow ? 0 : x0 - span - side, y: 1, w: side, h: narrow ? 58 : H });
+  place.set(lead.id, { x: x0, y: y0, w: chief, h: H });
+  place.set('harness', { x: narrow ? side + GAP : x0 + chief + span, y: 1, w: side, h: narrow ? 58 : H });
+  const tracks = lanesOf(edges);
+  const fan = 6 * (tracks.length - 1);
+  const top = (row) => y0 + H + 46 + fan + row * (H + between);
   const left = (row, count) => (width - (count * (w + GAP) - GAP)) / 2;
   team.forEach((r, i) => {
     const row = Math.floor(i / cols);
@@ -98,6 +103,7 @@ function chart(full, lead, team, links) {
     const a = place.get(e.from);
     const b = place.get(e.to);
     if (!a || !b) return null;
+    if (narrow && b === place.get(lead.id)) { const x = e.from === 'boss' ? b.x + 40 : b.x + b.w - 40; return [[x, a.y + a.h], [x, b.y]]; }
     if (e.from === 'harness') return [[a.x, a.y + a.h / 2], [b.x + b.w, a.y + a.h / 2]];
     if (e.from === 'boss' && !e.kind) return [[a.x + a.w, a.y + a.h / 2], [b.x, a.y + a.h / 2]];
     if (e.kind === 'after') {
@@ -112,27 +118,35 @@ function chart(full, lead, team, links) {
       return [[x1, a.y + a.h], [x1, ya], [gutter, ya], [gutter, yb], [x2, yb], [x2, b.y + b.h]];
     }
     const direct = e.kind === 'direct';
-    const shift = direct ? -8 : 0;
-    const x1 = mid(a);
-    const x2 = direct ? b.x + 28 : mid(b);
-    const bus = 1 + H + 24 + shift;
-    const down = b.row ? [[gutter + shift / 3, bus], [gutter + shift / 3, b.y - 20 + shift]] : [];
-    return [[x1, a.y + a.h], [x1, bus], ...down, [x2, b.row ? b.y - 20 + shift : bus], [x2, b.y]];
+    const k = tracks.indexOf(laneOf(e));
+    const off = k - (tracks.length - 1) / 2;
+    const x1 = direct ? (narrow ? x0 / 2 : mid(a)) : mid(a) + off * 6;
+    const gut = gutter + off * Math.min(4, 10 / Math.max(1, tracks.length - 1));
+    const bus = y0 + H + 18 + k * 6;
+    const near = b.y - 18 - fan + k * 6;
+    let x2 = direct ? b.x + 28 : mid(b);
+    if (!b.row && Math.abs(x1 - x2) < 20) x2 = x1; // 바로 아래 팀원에게는 꺾지 않고 내린다
+    return [[x1, a.y + a.h], [x1, bus], ...(b.row ? [[gut, bus], [gut, near]] : []), [x2, b.row ? near : bus], [x2, b.y]];
   };
   return { width, height: top(rows - 1) + H + under + 1, place, route };
 }
 
 /** 좁은 화면: 왼쪽 줄기에서 가지가 뻗는 목록. 아직 안 쓴 팀원은 짧게 접는다. */
-function stacked(width, dept, lead, team) {
+function stacked(width, dept, lead, team, edges) {
   const place = new Map();
   const half = (width - 12) / 2;
   place.set('boss', { x: 0, y: 1, w: half, h: 58 });
   place.set('harness', { x: half + 12, y: 1, w: half, h: 58 });
-  place.set(lead.id, { x: 0, y: 79, w: width, h: H });
-  let y = 179;
-  for (const r of team) {
-    const height = dept.prompts.some((p) => p.to === r.id) ? H : 58;
-    place.set(r.id, { x: 28, y, w: width - 28, h: height });
+  place.set(lead.id, { x: 0, y: 75, w: width, h: H });
+  const lanes = lanesOf(edges);
+  const indent = Math.max(28, 18 + lanes.length * 5);
+  let y = 75 + H + 12;
+  // 지금 일하는 팀원을 먼저, 아직 시작하지 않은 팀원을 마지막에 둔다.
+  const used = (r) => dept.prompts.some((p) => p.to === r.id);
+  const order = (r) => (r.busy ? 0 : used(r) ? 1 : 2);
+  for (const r of team.slice().sort((a, b) => order(a) - order(b))) {
+    const height = used(r) ? H : 58;
+    place.set(r.id, { x: indent, y, w: width - indent, h: height });
     y += height + 8;
   }
   const route = (e) => {
@@ -140,12 +154,15 @@ function stacked(width, dept, lead, team) {
     const b = place.get(e.to);
     if (!a || !b || e.kind === 'after') return null;
     if (b === place.get(lead.id)) return [[a.x + a.w / 2, a.y + a.h], [a.x + a.w / 2, b.y]];
-    const x = e.kind === 'direct' ? 5 : 14;
+    const x = 6 + lanes.indexOf(laneOf(e)) * 5;
     const at = b.y + 28 + (e.kind === 'direct' ? 14 : 0);
     return [[x, a.y + a.h], [x, at], [b.x, at]];
   };
   return { width, height: y - 7, place, route };
 }
+
+const laneOf = (e) => (e.kind === 'direct' ? 'direct' : e.state);
+const lanesOf = (edges) => TONES.filter((tone) => edges.some((e) => e.kind !== 'after' && (e.from !== 'boss' || e.kind) && laneOf(e) === tone));
 
 /** 꺾인 선의 모서리를 둥글린다. */
 function path(points) {

@@ -20,7 +20,7 @@ let view = null; // 현재 부서 화면의 고정 요소들
 let knownTabs = null;
 
 const PANELS = { flow: '흐름', session: '세션', harness: '하네스', skill: '스킬', output: '산출물', data: '데이터', git: 'GitHub' };
-const THEMES = { auto: '흑백 (기기 설정 따름)', ink: '흑백 어둡게', paper: '흑백 밝게', catppuccin: 'Catppuccin', 'tokyo-night': 'Tokyo Night', gruvbox: 'Gruvbox', 'catppuccin-latte': 'Catppuccin Latte (밝게)' };
+const THEMES = { auto: '흑백 (자동)', ink: '흑백 어둡게', paper: '흑백 밝게', catppuccin: 'Catppuccin', 'tokyo-night': 'Tokyo Night', gruvbox: 'Gruvbox', 'catppuccin-latte': 'Catppuccin Latte (밝게)' };
 const APPLY = {
   next: ['다음 턴부터', '하던 일은 그대로 끝내고, 세션을 유지한 채 다음 프롬프트부터 새 하네스를 씁니다.'],
   now: ['지금 바로', '하던 일을 끊고, 같은 세션에서 새 하네스로 이어서 합니다.'],
@@ -89,16 +89,27 @@ function drawRail() {
     h('div.brand', 'Meow'),
     h('nav', state.companies.map((c) => h(`div.company${c.id === ui.company ? '.on' : ''}`, { oncontextmenu: (e) => companyMenu(e, c) }, h('button.pickco', { 'aria-current': c.id === ui.company ? 'true' : null, onclick: () => pickCompany(c.id) },
       h('b', c.name), h('small', c.depts.length ? `부서 ${c.depts.length}` : '부서 없음', c.depts.some((d) => d.status === 'running') && ' · 진행 중', c.depts.some((d) => d.asking) && h('strong', ' · 답 필요'))), h('button.more', { 'aria-label': `${c.name} 메뉴`, 'aria-haspopup': 'menu', onclick: (e) => companyMenu(e, c) }, icon('more'))))),
-    h('button.new', { onclick: () => openCompany({ herdr: state.herdr.connected, done: pickCompany }) }, '새 회사'),
+    h('button.rail-more', { 'aria-expanded': String(railOpen), onclick: () => toggleRail(!railOpen) }, '메뉴'),
+    h(`div.rail-rest${railOpen ? '.open' : ''}`, h('button.new', { onclick: () => openCompany({ herdr: state.herdr.connected, done: pickCompany }) }, '새 회사'),
     state.archives.length > 0 && h('button.new.box', { onclick: () => openArchives({ state, done: goTo }) }, `보관함 ${state.archives.length}`) || '',
     h('div.foot',
       deviceButtons(state),
       h(`small.${state.herdr.connected ? 'ok' : 'no'}`, state.herdr.connected ? 'herdr 연결됨' : 'herdr 연결 안 됨'),
-      state.engines.map((e) => h(`small.${e.ok ? 'ok' : 'no'}`, { title: e.problem || e.version || '' }, mark(e.id, true), `${e.label} ${e.ok ? '사용 가능' : e.problem ? '업데이트 필요' : '없음'}`)),
+      state.engines.map((e) => h(`small.${e.ok ? 'ok' : 'no'}`, { title: e.problem || `사용 가능 ${e.version || ''}` }, mark(e.id, true), `${e.label} ${e.ok ? '' : e.problem ? '업데이트 필요' : '없음'}`)),
       h('button', { onclick: act(async () => { await api('POST', '/api/engines'); toast('CLI와 모델 목록을 다시 읽었습니다.'); }) }, 'CLI 다시 찾기'),
       h('select', { 'aria-label': '테마', onchange: (e) => meowTheme(e.target.value) },
-        Object.entries(THEMES).map(([id, label]) => h('option', { value: id, selected: meowTheme() === id }, label)))));
+        Object.entries(THEMES).map(([id, label]) => h('option', { value: id, selected: meowTheme() === id }, label))))));
 }
+
+/** 좁은 화면에서는 회사 목록 말고는 메뉴 하나에 모은다. 넓은 화면에서는 늘 펼쳐져 있다. */
+let railOpen = false;
+function toggleRail(on) {
+  railOpen = on;
+  $('rail').querySelector('.rail-rest')?.classList.toggle('open', on);
+  $('rail').querySelector('.rail-more')?.setAttribute('aria-expanded', String(on));
+}
+addEventListener('click', (e) => { if (railOpen && (!e.target.closest('.rail-rest, .rail-more') || e.target.closest('.rail-rest button'))) toggleRail(false); });
+addEventListener('keydown', (e) => { if (railOpen && e.key === 'Escape') { toggleRail(false); $('rail').querySelector('.rail-more').focus(); } });
 
 const goTo = (company, id) => { ui.company = company; ui.dept = id || null; reset(); refresh().catch((e) => toast(e.message)); };
 
@@ -172,7 +183,7 @@ function buildView(main) {
   view.side = h('section.panel', { 'aria-label': '부서 패널 내용' }, view.panelHead, view.panel);
   main.replaceChildren(view.files,
     h('section.stage', view.head, h('div.work', view.say, view.graph,
-      h('div.composer', input, h('div', h('label.to', '받는 사람', to), h('button.rule-all', { onclick: rule }, '이 탭 전체 규칙으로'), sendButton)))),
+      h('div.composer', input, h('div', h('label.to', '받는 사람', to), h('button.rule-all', { onclick: rule, 'aria-label': '이 탭 전체 규칙으로' }, h('span', '이 탭 전체 '), '규칙으로'), sendButton)))),
     view.side, view.strip);
 }
 
@@ -188,12 +199,15 @@ function drawTo() {
   view.sendButton.textContent = name ? '직접 보내기' : '지시 보내기';
 }
 
+const tight = matchMedia('(min-width: 1081px) and (max-width: 2000px)');
+tight.addEventListener('change', () => { if (view) drawFiles(); });
 function drawFiles() {
   const show = (on) => { ui.files = on; localStorage.setItem('meow-files', on ? 'on' : 'off'); drawFiles(); view.files.querySelector('button')?.focus(); };
-  $('main').classList.toggle('with-files', ui.files);
-  if (!ui.files) {
+  const room = ui.files && !(ui.panel && tight.matches); // 자리가 모자라면 오른쪽 패널을 연 동안 접어 그래프의 폭을 지킨다
+  $('main').classList.toggle('with-files', room);
+  if (!room) {
     view.tree = null;
-    if (!view.files.querySelector('.files-tab')) view.files.replaceChildren(h('button.files-tab', { onclick: () => show(true), 'aria-label': '파일 탐색기 열기' }, '파일'));
+    if (!view.files.querySelector('.files-tab')) view.files.replaceChildren(h('button.files-tab', { onclick: () => { if (tight.matches && ui.panel) showPanel(null); show(true); }, 'aria-label': '파일 탐색기 열기' }, '파일'));
     return;
   }
   if (!view.tree) { view.tree = fileTree(dept.id, { onFile: openFile, onHide: () => show(false) }); view.files.replaceChildren(view.tree.root); }
