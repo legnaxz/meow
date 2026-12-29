@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import fs from 'node:fs';
 
 const FORMAT = '%H%x1f%P%x1f%an%x1f%at%x1f%D%x1f%s%x1e';
 const LIMIT = 200;
@@ -79,10 +80,37 @@ export class Git {
     if (!r.ok) throw new Error(`새 커밋을 받지 못했습니다: ${r.stderr.split('\n')[0].slice(0, 300)}`);
   }
 
+  /** git이 무시하는 파일과 폴더(끝이 /). 저장소가 아니면 빈 목록. */
+  async ignored(cwd) { return (await this.git(cwd, ['ls-files', '-o', '-i', '--exclude-standard', '--directory', '-z'])).stdout.split('\0').filter(Boolean); }
+
+  /** 부서를 시작할 때 저장소를 잇는다. 새로 만들면 작업 폴더에 연결만 하고 파일은 올리지 않는다. 빈 폴더에 있던 저장소를 고르면 받아 온다. */
+  async start(cwd, { create, repo, open }) {
+    const info = await this.info(cwd);
+    if (info.remotes.some((r) => same(r, repo))) return; // 다시 눌렀거나 이미 이어진 폴더
+    if (!create) {
+      if (info.local || fs.readdirSync(cwd).length) return;
+      const r = await this.run('gh', ['repo', 'clone', repo, cwd], undefined, 600_000);
+      if (!r.ok) throw new Error(`저장소를 받지 못했습니다: ${said(r)}`);
+      return;
+    }
+    if (info.remotes.length) throw new Error(`작업 폴더는 이미 ${info.remotes[0]}에 연결되어 있습니다. 그 저장소를 쓰거나 다른 폴더를 골라 주세요.`);
+    if (info.local) {
+      const top = (await this.git(cwd, ['rev-parse', '--show-toplevel'])).stdout.trim();
+      if (fs.realpathSync(top) !== fs.realpathSync(cwd)) throw new Error(`작업 폴더가 다른 git 저장소(${top}) 안에 있습니다. 다른 폴더를 골라 주세요.`);
+      if ((await this.git(cwd, ['remote'])).stdout.split('\n').includes('origin')) throw new Error('작업 폴더가 GitHub가 아닌 저장소에 연결되어 있습니다.');
+    }
+    const made = await this.run('gh', ['repo', 'create', repo, open ? '--public' : '--private'], undefined, 60_000);
+    if (!made.ok) throw new Error(/already exists/i.test(made.stderr) ? `${repo} 저장소가 이미 있습니다. 있는 저장소로 고르거나 이름을 바꿔 주세요.` : `저장소를 만들지 못했습니다: ${said(made)}`);
+    if (!info.local) await this.git(cwd, ['init', '-q', '-b', 'main']);
+    const linked = await this.git(cwd, ['remote', 'add', 'origin', `https://github.com/${repo}.git`]);
+    if (!linked.ok) throw new Error(`저장소는 만들었지만 작업 폴더에 잇지 못했습니다: ${said(linked)}`);
+  }
+
   /** 고르기 쉽게 내 저장소를 최근 순으로. gh가 없으면 빈 목록. */
   async repos() { try { return (await this.gh('user/repos?per_page=100&sort=pushed')).map((r) => r.full_name); } catch { return []; } }
 }
 
+const said = (r) => (r.missing ? 'GitHub에 먼저 로그인해 주세요.' : r.stderr.split('\n')[0].slice(0, 300) || '이유를 알 수 없습니다.');
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 
 /** 자식이 늘 부모보다 앞에 오게 하고, 그 안에서는 최근 것부터. */

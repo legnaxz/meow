@@ -348,7 +348,7 @@ function cleanEnv(env) {
   return Object.fromEntries(Object.entries(env).filter(([key]) => !drop.test(key)));
 }
 
-function which(name, PATH) {
+export function which(name, PATH) {
   for (const dir of PATH.split(':')) {
     const file = path.join(dir, name);
     try { fs.accessSync(file, fs.constants.X_OK); if (fs.statSync(file).isFile()) return file; } catch {}

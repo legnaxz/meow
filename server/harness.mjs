@@ -29,6 +29,7 @@ export function systemPrompt({ company, dept, role, extraSkills = [], blockedSki
     ...sources.map((s) => `- ${s.key}: ${s.name} (${s.where}${s.online ? '' : ', 지금은 쓸 수 없음'})`),
   ]));
   if (dept.git?.repo) out.push('', `## GitHub`, `이 부서의 저장소는 ${dept.git.repo}이다. 푸시, PR, 이슈처럼 GitHub에 올라가는 일은 사장의 지시나 규칙에 있을 때만 한다.`);
+  if (['button', 'push'].includes(dept.vercel?.mode)) out.push('', '## Vercel', `결과물은 Vercel 프로젝트 ${dept.vercel.project}에 올린다. 작업 폴더에서 바로 빌드되는 상태로 만들어 둔다. 올리는 일은 사장이 화면에서 직접 누른다. vercel 명령으로 배포하거나 설정을 바꾸지 않는다.${dept.vercel.mode === 'push' ? ' GitHub에 푸시하면 Vercel이 바로 인터넷에 올리므로, 푸시 지시를 받았을 때만 푸시한다.' : ''}`);
   if (extraSkills.length) {
     out.push('', '## 추가 스킬', '아래 일을 할 때는 먼저 해당 SKILL.md를 읽고 따른다.');
     for (const s of extraSkills) out.push(`- ${s.name}: ${s.description} (${path.join(s.path, 'SKILL.md')})`);

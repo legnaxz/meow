@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Access } from './access.mjs';
+import { Accounts } from './accounts.mjs';
 import { Archives } from './archive.mjs';
 import { loadConfig, loginPath } from './config.mjs';
 import { Data } from './data.mjs';
@@ -14,6 +15,7 @@ import { Herdr } from './herdr.mjs';
 import { createServer } from './http.mjs';
 import { HttpError, KEPT } from './input.mjs';
 import { Orchestrator } from './orchestrator.mjs';
+import accountsAndVercel from './routes/accounts.mjs';
 import companies from './routes/companies.mjs';
 import depts from './routes/depts.mjs';
 import devicesAndData from './routes/devices.mjs';
@@ -22,6 +24,7 @@ import gitRoutes from './routes/git.mjs';
 import { Store } from './store.mjs';
 import { Sync } from './sync.mjs';
 import { Tailnet } from './tailnet.mjs';
+import { Vercel } from './vercel.mjs';
 
 const DATA_MCP = path.join(path.dirname(fileURLToPath(import.meta.url)), 'data-mcp.mjs');
 
@@ -40,9 +43,11 @@ export async function startApp(overrides = {}) {
   const data = new Data({ stateDir: config.stateDir, devices, google });
   const tailnet = config.tailnet || new Tailnet({ PATH: engines.env?.PATH, publicUrl: config.publicUrl });
   const git = new Git(engines.env || process.env);
+  const accounts = new Accounts({ env: engines.env || process.env, stateDir: config.stateDir });
   const access = new Access({ config, devices, tailnet });
   const sync = new Sync({ config, store, herdr, broadcast, touch: (dept) => orchestrator.touch(dept) });
   const orchestrator = new Orchestrator({ store, engines, dataFor, emit: (dept) => { broadcast({ type: 'dept', id: dept.id }); sync.reportHerdr(dept); } });
+  const vercel = new Vercel({ accounts, git, store, touch: (dept) => orchestrator.touch(dept) });
   const archives = new Archives({ stateDir: config.stateDir, store, herdr, orchestrator, engines, syncHerdr: () => sync.run(), openBoard: (dept) => sync.openBoard(dept) });
 
   const deptOf = (id) => { const d = store.depts.get(id); if (!d) throw new HttpError(404, '부서를 찾지 못했습니다.'); return d; };
@@ -51,8 +56,8 @@ export async function startApp(overrides = {}) {
   const rootsOf = (dept) => [...new Set([cwdOf(dept), ...dept.roles.map((r) => r.cwd).filter(Boolean)])];
 
   // 주소를 맡은 파일들이 함께 쓰는 것. port는 서버가 켜진 뒤에 정해지므로 ctx.port로 읽는다.
-  const ctx = { port: config.port, config, engines, store, herdr, clients, broadcast, devices, google, data, tailnet, git, access, sync, orchestrator, archives, deptOf, companyOf, cwdOf, rootsOf };
-  const server = createServer(ctx, Object.assign({}, ...[companies, depts, devicesAndData, files, gitRoutes].map((routes) => routes(ctx))));
+  const ctx = { port: config.port, config, engines, store, herdr, clients, broadcast, devices, google, data, tailnet, git, accounts, vercel, access, sync, orchestrator, archives, deptOf, companyOf, cwdOf, rootsOf };
+  const server = createServer(ctx, Object.assign({}, ...[companies, depts, devicesAndData, files, gitRoutes, accountsAndVercel].map((routes) => routes(ctx))));
 
   /** 이 팀원이 이 부서의 자료만 읽을 수 있는 토큰을 파일로 건넨다. */
   function dataFor(dept, role) {
@@ -95,6 +100,8 @@ export async function startApp(overrides = {}) {
       KEPT.delete(config.stateDir);
       clearTimeout(timer);
       for (const each of [beat, peers, doors]) clearInterval(each);
+      accounts.stop();
+      vercel.stop();
       await orchestrator.stopAll();
       store.flushAll();
       for (const res of clients) res.end();

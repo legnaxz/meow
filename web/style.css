@@ -378,7 +378,7 @@ input[type=search]::-webkit-search-cancel-button { display: none; }
 .wizard { display: flex; flex-direction: column; height: min(680px, calc(100dvh - 130px)); }
 .wizard .body { flex: 1; overflow: auto; padding-top: 20px; }
 .wizard > .actions { padding: 14px 24px; margin: 0; border-top: 1px solid var(--line); }
-.steps { display: grid; grid-template-columns: repeat(4, 1fr); list-style: none; padding: 0 24px; gap: 8px; }
+.steps { display: grid; grid-template-columns: repeat(5, 1fr); list-style: none; padding: 0 24px; gap: 8px; }
 .steps li { border-top: 2px solid var(--line); padding-top: 6px; color: var(--mute); }
 .steps .past { border-color: var(--green); }
 .steps .on { border-color: var(--fg); color: var(--fg); font-weight: 700; }

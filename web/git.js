@@ -1,3 +1,4 @@
+import { accountsView } from './accounts.js';
 import { act, api, h, icon, modal, toast } from './dom.js';
 
 let panel = null;
@@ -5,6 +6,7 @@ let panel = null;
 /** 부서의 GitHub 저장소와 커밋 그래프. 그래프는 켰을 때만 읽는다. */
 export function gitPanel(dept) {
   if (panel?.id !== dept.id) { panel = build(dept.id); panel.begin(dept); }
+  if (!panel.root.isConnected) panel.accounts.load();
   const stamp = JSON.stringify([dept.git, dept.cwd]);
   const work = dept.prompts.filter((p) => p.endedAt).length; // 팀이 일을 끝내면 커밋이 생겼을 수 있다
   if (panel.stamp !== stamp || panel.work !== work) { Object.assign(panel, { stamp, work, dept }); panel.load(); }
@@ -12,6 +14,8 @@ export function gitPanel(dept) {
 }
 
 function build(id) {
+  let account;
+  const accounts = accountsView(() => '', (info) => { if (info && info.github.account !== account) { account = info.github.account; me.names(); } });
   const names = h('datalist', { id: 'repos' });
   const repo = h('input', { placeholder: '소유자/이름 또는 GitHub 주소', spellcheck: false, autocomplete: 'off', 'aria-label': 'GitHub 저장소' });
   repo.setAttribute('list', 'repos');
@@ -20,11 +24,12 @@ function build(id) {
   const on = h('input', { type: 'checkbox', onchange: act(() => api('POST', `/api/depts/${id}/git`, { graph: on.checked })) });
   const save = async (value) => { await api('POST', `/api/depts/${id}/git`, { repo: value }); toast(value ? '이 부서의 저장소를 정했습니다.' : '저장소 설정을 지웠습니다.'); };
   const me = {
-    id,
-    root: h('div.connect',
+    id, accounts,
+    root: h('div.connect', accounts.row('github'),
       h('form', { onsubmit: (e) => { e.preventDefault(); act(() => save(repo.value))(); } }, h('label', 'GitHub 저장소', h('span.pick', repo, h('button', '저장'))), names),
       hint, h('label.check.toggle', on, '커밋 그래프 보기'), graph),
-    begin(dept) { repo.value = dept.git?.repo || ''; api('GET', '/api/repos').then((r) => names.replaceChildren(...r.map((value) => h('option', { value }))), () => {}); },
+    begin(dept) { repo.value = dept.git?.repo || ''; },
+    names() { api('GET', '/api/repos').then((r) => names.replaceChildren(...r.map((value) => h('option', { value }))), () => {}); },
     async load() {
       const mine = (me.run = (me.run || 0) + 1);
       on.checked = Boolean(me.dept.git?.graph);

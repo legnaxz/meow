@@ -62,3 +62,25 @@ body.pairing { display: block; overflow: auto; }
   .rows .row:has(.check) > div { flex-basis: 60%; }
   .rows .row .check { order: 5; flex-basis: 100%; padding-left: 21px; }
 }
+/* GitHub와 Vercel 연결 */
+.account { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 0 0 16px; padding: 12px 14px; background: var(--soft); border-radius: 8px; font-size: 14px; }
+.account > span:first-child { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.account .dot { display: inline-block; margin-right: 8px; }
+.account .code { display: inline-block; font: 700 18px/1.4 ui-monospace, Menlo, monospace; letter-spacing: .06em; user-select: all; }
+.account a, .linkup a { color: var(--blue); }
+.linkup { margin-top: 16px; }
+.linkup + .linkup { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line); }
+.linkup h3 { margin: 0 0 10px; }
+.choose { border: 0; margin: 16px 0 14px; padding: 0; min-width: 0; }
+.choose legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
+.choose .check { align-items: flex-start; padding: 6px 0; font-weight: 400; }
+.choose .check input { margin-top: 4px; }
+.choose .check span { min-width: 0; overflow-wrap: anywhere; }
+.choose .check small { display: block; }
+.choose .check:has(:disabled) { cursor: default; color: var(--mute); }
+.deployed a { display: block; overflow-wrap: anywhere; font-weight: 600; }
+.tops { list-style: none; margin: 8px 0 0; padding: 0; max-height: 180px; overflow: auto; }
+.tops small { display: inline; }
+.risks { padding: 12px 14px; border: 1.5px solid var(--edge); border-radius: 8px; }
+.risks legend { padding: 0 6px; margin: 0 -6px; }
+
