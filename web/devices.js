@@ -161,6 +161,7 @@ export function openData() {
         info.me.owner && h('div.actions.start', h('button', { onclick: () => addFolder() }, '폴더 허용하기'))),
       h('section', h('h3', '구글 드라이브'),
         h('p.hint', g.problem ? h('span.problem', g.problem) : g.connected ? `${g.account || '구글 계정'}에 연결되어 있습니다.` : '연결되어 있지 않습니다.'),
+        g.connected && g.expires && h('p.hint', `${new Date(g.expires).toLocaleDateString('ko', { month: 'long', day: 'numeric' })}에 로그인이 끝납니다. 구글 프로젝트가 테스트 상태라 7일마다 다시 로그인해야 합니다. `, h('a', { href: g.publish, target: '_blank', rel: 'noopener' }, '앱 게시하기')),
         h('div.rows', of('drive').map((s) => h('div.row', dot(s.online), h('div', h('b', s.name)), h(s.online ? 'em.on' : 'em', s.online ? '연결됨' : '끊김'), drop(s)))),
         info.me.owner && h('div.actions.start',
           g.connected && h('button', { onclick: () => pickDrive() }, '드라이브 폴더 허용하기'),
@@ -206,11 +207,13 @@ export function pickDrive(done) {
   }, { wide: true });
 }
 
-// 구글이 자기 CLI 안내에 쓰는 개인 모드 주소 그대로다. Drive API를 켜고 데스크톱 앱 클라이언트를 만든다.
+// 이미 있는 구글 프로젝트에 클라이언트를 만드는 화면. 프로젝트는 구글 화면 위쪽에서 고른다.
+const CREATE = 'https://console.cloud.google.com/auth/clients/create';
+// 프로젝트가 없을 때. 구글이 안내하는 개인 모드 주소 그대로라 드라이브 말고 다른 Workspace API도 켜진다.
 const PERSONAL = 'https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true';
 const fail = (error) => toast(error.message, { error: true });
 
-/** 누르면 바로 구글이 열린다. 한 번 등록한 뒤로는 로그인 화면이고, 처음에는 등록 화면이다. */
+/** 누르면 바로 구글이 열린다. 한 번 등록한 뒤로는 로그인 화면이고, 처음에는 클라이언트를 만드는 화면이다. */
 export function connectGoogle(google, done, changed = () => {}) {
   const next = () => { changed(); pickDrive(done); };
   if (google.client) loginGoogle().then(() => linked(() => true)).then((ok) => ok && next(), fail);
@@ -230,7 +233,7 @@ async function linked(alive, seen = () => {}) {
   for (const until = Date.now() + 20 * 60_000; Date.now() < until && alive();) {
     const link = await api('GET', '/api/google/link').catch(() => null);
     if (!alive() || link?.state === 'idle') return false;
-    if (link?.state === 'connected') { if (open?.box.isConnected) await again(); toast('구글 드라이브를 연결했습니다. 쓸 폴더를 골라 주세요.'); return true; }
+    if (link?.state === 'connected') { if (open?.box.isConnected) await again(); toast(link.expires ? '연결했습니다. 구글 프로젝트가 테스트 상태라 7일마다 다시 로그인해야 합니다.' : '구글 드라이브를 연결했습니다. 쓸 폴더를 골라 주세요.'); return true; }
     if (link) seen(link);
     await new Promise((r) => setTimeout(r, 1000));
   }
@@ -239,7 +242,7 @@ async function linked(alive, seen = () => {}) {
 
 /** 계정마다 처음 한 번. 구글이 준 파일은 meow가 다운로드 폴더에서 찾아 로그인으로 잇는다. */
 function setupGoogle(next = () => pickDrive()) {
-  window.open(PERSONAL, '_blank', 'noopener');
+  window.open(CREATE, '_blank', 'noopener');
   const guide = h('div', { role: 'status' });
   let state = '';
   let gone = false;
@@ -249,18 +252,28 @@ function setupGoogle(next = () => pickDrive()) {
     await api('POST', '/api/google/connect', { clientId: got.installed.client_id, clientSecret: got.installed.client_secret });
   }) });
   const pick = (why) => h('label', why, file);
+  const out = (href, label) => h('a', { href, target: '_blank', rel: 'noopener' }, label);
+  const go = (url, label) => h('div.actions.start', h('button', { onclick: () => window.open(url, '_blank', 'noopener') }, label));
   const draw = (link) => {
-    if (link.state === state) return;
-    state = link.state;
-    guide.replaceChildren(...(state === 'login' ? [
-      h('p', '구글 로그인 화면에서 드라이브 읽기를 허용해 주세요.'),
-      h('div.actions.start', h('button', { onclick: () => window.open(link.url, '_blank', 'noopener') }, '로그인 화면 열기')),
-    ] : [
-      h('p', '열린 구글 화면에서 만들기를 누르고 JSON을 다운로드하면 로그인 화면이 저절로 열립니다. 처음 한 번만 합니다.'),
-      state !== 'looking' ? pick(state === 'late' ? '받은 파일을 찾지 못했습니다. 직접 골라 주세요.' : '다운로드 폴더를 볼 수 없습니다. 받은 파일을 직접 골라 주세요.')
-        : h('details', h('summary', '넘어가지 않나요?'), pick('받은 JSON 파일')),
-      h('p.hint', h('a', { href: PERSONAL, target: '_blank', rel: 'noopener' }, '구글 화면 다시 열기')),
-    ]));
+    const now = JSON.stringify([link.state, link.web, link.old]);
+    if (now === state) return;
+    state = now;
+    guide.replaceChildren(...[
+      link.state === 'login' && [h('p', '구글 로그인 화면에서 드라이브 읽기를 허용해 주세요.'), go(link.url, '로그인 화면 열기'),
+        h('p.hint', '액세스가 차단되었다고 나오면 ', out('https://console.cloud.google.com/auth/audience', '대상'), '의 테스트 사용자에 내 이메일을 넣고 다시 로그인하세요.')],
+      link.state === 'enable' && [h('p', '구글 화면에서 Google Drive API를 켜 주세요. 켜지면 저절로 이어지며 몇 분 걸릴 수 있습니다.'), go(link.url, 'API 켜는 화면 열기')],
+      !['login', 'enable'].includes(link.state) && [
+        h('p', '열린 구글 화면에서 쓰던 프로젝트를 고르고, 유형을 데스크톱 앱으로 만든 뒤 JSON을 다운로드하세요. 로그인 화면이 저절로 열립니다. 처음 한 번만 합니다.'),
+        link.web && h('p.problem', '방금 받은 파일은 데스크톱 앱용이 아닙니다. 유형을 데스크톱 앱으로 골라 다시 만들어 주세요.'),
+        link.old?.length > 0 && [h('p.hint', '전에 받아 둔 파일이 있으면 새로 만들지 않아도 됩니다.'), h('div.actions.start', link.old.map((f) => h('button', { title: f.name, onclick: () => {
+          const tab = window.open('', '_blank');
+          api('POST', '/api/google/use', { name: f.name }).then(({ url }) => { if (tab) tab.location = url; }, (error) => { tab?.close(); fail(error); });
+        } }, `${f.project || f.name}로 로그인`)))],
+        link.state !== 'looking' ? pick(link.state === 'late' ? '받은 파일을 찾지 못했습니다. 직접 골라 주세요.' : '다운로드 폴더를 볼 수 없습니다. 받은 파일을 직접 골라 주세요.')
+          : h('details', h('summary', '넘어가지 않나요?'), pick('받은 JSON 파일')),
+        h('p.hint', out(CREATE, '구글 화면 다시 열기'), ' · ', out(PERSONAL, '프로젝트가 없어요')),
+      ],
+    ].flat(3).filter(Boolean));
   };
   draw({ state: 'looking' });
   const box = modal('구글 연결', () => h('div.body.guide', guide));

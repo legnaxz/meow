@@ -31,13 +31,19 @@ export class Google {
     this.cache = new Map();
   }
 
-  get connected() { return Boolean(this.saved.refresh) && !this.saved.problem; }
-  view() { return { connected: this.connected, account: this.saved.account || null, problem: this.saved.problem || null, client: Boolean(this.saved.clientId) }; }
+  get connected() { return Boolean(this.saved.refresh) && !this.saved.problem && !this.saved.off; }
+  view() { return { connected: this.connected, account: this.saved.account || null, problem: this.saved.problem || null, client: Boolean(this.saved.clientId), expires: this.saved.expires || null, publish: this.page('auth/audience') }; }
+
+  /** 이 클라이언트가 들어 있는 구글 클라우드 프로젝트의 화면. 클라이언트 ID의 앞자리가 프로젝트 번호다. */
+  page(where) {
+    const project = /^(\d+)-/.exec(this.saved.clientId || '')?.[1];
+    return `https://console.cloud.google.com/${where}${project ? `${where.includes('?') ? '&' : '?'}project=${project}` : ''}`;
+  }
   save() { writeJson(this.file, this.saved); }
 
   /**
    * 구글에서 연결 파일을 받는 동안 다운로드 폴더를 본다. 지금부터 새로 생긴 구글 클라이언트 파일만 읽고,
-   * 찾으면 바로 로그인 화면을 띄운다.
+   * 찾으면 바로 로그인 화면을 띄운다. 전에 받아 둔 파일은 이름만 알려 주고, 사용자가 고를 때만 쓴다.
    */
   expect(redirect, { every = 1000, limit = 10 * 60_000 } = {}) {
     const link = this.link = { state: 'looking' };
@@ -46,13 +52,24 @@ export class Google {
       if (this.link !== link || link.state !== 'looking') return;
       if (Date.now() - since > limit) { link.state = 'late'; return; }
       try {
-        const client = await newClient(this.downloads, since);
-        if (this.link !== link) return;
+        const files = await clientFiles(this.downloads);
+        if (this.link !== link || link.state !== 'looking') return;
+        const fresh = files.filter((f) => f.at >= since - 1000);
+        const client = fresh.find((f) => f.clientId);
+        link.web = fresh.length > 0 && !client;
+        link.old = files.filter((f) => f.clientId && !fresh.includes(f)).slice(0, 3).map(({ name, project }) => ({ name, project }));
         if (client) { const url = this.begin(client, redirect); this.openUrl(url); return; }
       } catch { if (this.link === link) link.state = 'blocked'; return; } // 맥에서 다운로드 폴더 접근을 허용하지 않은 때
       setTimeout(look, every).unref();
     };
     look();
+  }
+
+  /** 전에 받아 둔 연결 파일로 로그인한다. */
+  async use(name, redirect) {
+    const client = (await clientFiles(this.downloads)).find((f) => f.name === name && f.clientId);
+    if (!client) throw new Error('연결 파일을 찾지 못했습니다.');
+    return this.begin(client, redirect);
   }
 
   forget() { this.link = { state: 'idle' }; }
@@ -83,13 +100,34 @@ export class Google {
     const made = await this.token({ grant_type: 'authorization_code', code: query.get('code'), redirect_uri: w.redirect, code_verifier: w.verifier });
     if (!made.refresh_token) throw new Error('구글이 계속 쓸 수 있는 토큰을 주지 않았습니다. 다시 연결해 주세요.');
     if (made.scope && !made.scope.split(' ').includes(SCOPE)) throw new Error('드라이브 읽기를 허용해야 연결할 수 있습니다.');
-    this.saved = { ...this.saved, refresh: made.refresh_token, problem: undefined };
+    // 테스트 상태인 프로젝트는 로그인이 끝나는 때를 함께 알려 준다.
+    const expires = made.refresh_token_expires_in ? Date.now() + made.refresh_token_expires_in * 1000 : undefined;
+    this.saved = { ...this.saved, refresh: made.refresh_token, problem: undefined, off: undefined, expires };
     this.access = { token: made.access_token, until: Date.now() + (made.expires_in - 60) * 1000 };
     this.cache.clear();
     this.save();
-    this.saved.account = (await this.get('about', { fields: 'user(emailAddress)' })).user?.emailAddress || null;
+    return this.settle();
+  }
+
+  /** 로그인한 뒤 드라이브가 실제로 열리는지 본다. Drive API가 꺼져 있으면 켜는 화면의 주소를 돌려준다. */
+  async settle() {
+    try { this.saved.account = (await this.get('about', { fields: 'user(emailAddress)' })).user?.emailAddress || null; } catch (error) {
+      if (error.code !== 'off') throw error;
+      this.saved.off = true;
+      this.save();
+      this.link = { state: 'enable', url: this.page('flows/enableapi?apiid=drive.googleapis.com'), at: Date.now() };
+      return this.link.url;
+    }
+    this.saved.off = undefined;
     this.save();
-    this.link = { state: 'connected' };
+    this.link = { state: 'connected', expires: this.saved.expires };
+    return null;
+  }
+
+  /** 화면이 연결을 기다리며 묻는다. API를 켜는 중이면 켜졌는지 다시 본다. */
+  async progress() {
+    if (this.link.state === 'enable' && Date.now() - this.link.at > 3000) { this.link.at = Date.now(); await this.settle().catch(() => {}); }
+    return this.link;
   }
 
   async disconnect() {
@@ -128,7 +166,7 @@ export class Google {
     const res = await this.fetch(`${this.urls.api}${route}?${new URLSearchParams(query)}`, { headers: { authorization: `Bearer ${await this.bearer()}` }, signal: AbortSignal.timeout(raw ? 120000 : 20000) });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      if (data.error?.errors?.some((e) => e.reason === 'accessNotConfigured')) throw new Error('구글 프로젝트에서 Google Drive API가 꺼져 있습니다. https://console.cloud.google.com/apis/library/drive.googleapis.com 에서 켠 뒤 몇 분 기다려 주세요.');
+      if (data.error?.errors?.some((e) => e.reason === 'accessNotConfigured')) throw Object.assign(new Error('구글 프로젝트에서 Google Drive API가 꺼져 있습니다. 구글을 다시 연결해 주세요.'), { code: 'off' });
       throw new Error(`구글 드라이브가 거절했습니다: ${data.error?.message || res.status}`);
     }
     if (!raw) return res.json();
@@ -194,18 +232,21 @@ export class Google {
 
 }
 
-async function newClient(dir, since) {
+/** 다운로드 폴더에 있는 구글 클라이언트 파일. 새것부터. 데스크톱 앱용이 아니면 clientId가 없다. */
+async function clientFiles(dir) {
+  const out = [];
   for (const name of await fs.readdir(dir)) {
     if (!/^client_secret.*\.json$/i.test(name)) continue;
     const file = path.join(dir, name);
     try {
       const stat = await fs.lstat(file);
-      if (!stat.isFile() || stat.size > 20_000 || Math.max(stat.mtimeMs, stat.birthtimeMs) < since - 1000) continue;
-      const { installed } = JSON.parse(await fs.readFile(file, 'utf8'));
-      if (installed?.client_id) return { clientId: installed.client_id, clientSecret: installed.client_secret };
+      if (!stat.isFile() || stat.size > 20_000) continue;
+      const { installed, web } = JSON.parse(await fs.readFile(file, 'utf8'));
+      if (!installed?.client_id && !web) continue;
+      out.push({ name, at: Math.max(stat.mtimeMs, stat.birthtimeMs), project: String(installed?.project_id || ''), clientId: installed?.client_id, clientSecret: installed?.client_secret });
     } catch { /* 아직 다 받지 못했거나 다른 파일이다 */ }
   }
-  return null;
+  return out.sort((x, y) => y.at - x.at);
 }
 
 function openBrowser(url) {
