@@ -74,6 +74,9 @@ export function confirmBox(title, message, label, run) {
   return modal(title, (close) => h('div.body', h('p', message), h('div.actions', h('button', { onclick: close }, '취소'), h('button.danger', { onclick: act(async () => { await run(); close(); }) }, label))));
 }
 
+/** 보고를 한 줄 글로 줄인다. */
+export const brief = (text) => String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(/^\s*(?:#{1,6}|[-*]|\d+\.)\s+/gm, '').replace(/[*`]/g, '').replace(/\s+/g, ' ').trim().slice(0, 240);
+
 /** 보고서에 자주 나오는 마크다운만 그린다: 제목, 목록, 코드, 굵게. */
 export function rich(text) {
   const out = h('div.rich');

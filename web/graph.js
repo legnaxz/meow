@@ -1,4 +1,4 @@
-import { elapsed, h, STATUS, time } from './dom.js';
+import { h, STATUS } from './dom.js';
 import { sheet } from './draw.js';
 import { layered } from './layout.js';
 import { engineName, mark } from './marks.js';
@@ -10,8 +10,8 @@ const RANK = ['unused', 'cancelled', 'done', 'failed', 'queued', 'running']; // 
 let watch; // 그래프는 자주 새로 그리므로, 앞 그래프의 크기 감시를 끊고 하나만 둔다
 
 /**
- * 일이 흘러간 모양을 그린다. 사장에서 마스터로, 마스터에서 첫 팀원으로, 보고를 이어받은 팀원으로 내려간다.
- * 팀원마다 지금 맡은 일로 이어진 선만 남긴다. 지난 일은 최근 작업과 세션 창에 있다.
+ * 일이 흘러간 모양을 그린다. 사장에서 PL/PM으로, PL/PM에서 첫 팀원으로, 보고를 이어받은 팀원으로 내려간다.
+ * 팀원마다 지금 맡은 일로 이어진 선만 남긴다. 지난 일은 세션 창에 있다.
  */
 export function renderGraph(dept, { selected, onSelect, onHarness }) {
   const root = h('div.graph', { role: 'group', 'aria-label': '프롬프트 연결도' });
@@ -125,9 +125,6 @@ function edgesOf(dept, lead, team) {
   return edges;
 }
 
-/** 보고를 카드에 넣을 한 줄 글로 줄인다. */
-export const brief = (text) => String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(/^\s*(?:#{1,6}|[-*]|\d+\.)\s+/gm, '').replace(/[*`]/g, '').replace(/\s+/g, ' ').trim().slice(0, 240);
-
 const node = (spec, art, onclick, { key, name, note, label, title }) => h(spec, { title },
   art, h('div.name', h('button.hit', { onclick, 'data-k': key, 'aria-label': label }, h('b', name)), h('small', note)));
 
@@ -155,16 +152,4 @@ function roleNode(r, dept, selected, open) {
     key: `node-${r.id}`, name: r.name, label: `${r.name}, ${engineName(r.engine)}, ${label}${last ? `, ${last.title}` : ''}`,
     note: [h('em', label), last && h('span', last.title)], title: `${model}\n${last ? `${last.no ? `${last.no} ` : ''}${last.title}` : r.brief}`,
   });
-}
-
-/** 그래프 아래의 최근 작업. 카드에서 뺀 진행 내용과 보고를 한 줄씩 보여 준다. */
-export function recentList(dept, onSelect) {
-  const list = dept.prompts.filter((p) => ['order', 'task', 'review'].includes(p.kind)).slice(-40).reverse();
-  if (!list.length) return '';
-  return h('section.recent', { 'aria-label': '최근 작업' }, h('h2', '최근 작업'), h('div.rows', { tabIndex: 0 }, list.map((p) => {
-    const to = dept.roles.find((r) => r.id === p.to);
-    const did = p.status === 'running' ? to?.activity || '프롬프트를 읽고 있습니다.' : brief(p.error || p.result);
-    return h(`button.job.${p.status}`, { 'data-k': `job-${p.id}`, onclick: () => onSelect({ node: p.to, prompt: p.id }) },
-      to && mark(to.engine, true), h('b', to?.name || p.to), h('span', p.no && h('i', p.no), p.title, did && h('small', did)), h('em', STATUS[p.status]), p.status === 'running' ? elapsed(p.startedAt || p.at) : h('time', time(p.startedAt || p.at)));
-  })));
 }

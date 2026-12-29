@@ -8,7 +8,7 @@ import { startApp } from '../server/app.mjs';
 import { Engines, agyPlan, claudePlan, codexPlan, parseAgy, parseCodex, parseCodexModels } from '../server/engines.mjs';
 import { treeOf } from '../server/archive.mjs';
 import { browse, places, search } from '../server/folders.mjs';
-import { guessQuestions, parseMaster } from '../server/harness.mjs';
+import { guessQuestions, parseMaster, projectFrom } from '../server/harness.mjs';
 import { ROLE_PRESETS } from '../server/roles.mjs';
 import { fakeHerdr } from './fake-herdr.mjs';
 import { listSkills } from '../server/skills.mjs';
@@ -56,7 +56,7 @@ async function setup(t, { delay = 10, herdr = false } = {}) {
 
 const tasks = (d) => d.prompts.filter((p) => p.kind === 'task');
 
-test('지시 하나가 마스터, 팀원, 검토를 거쳐 끝난다', async (t) => {
+test('지시 하나가 PL/PM, 팀원, 검토를 거쳐 끝난다', async (t) => {
   const s = await setup(t);
   const id = await s.dept({ start: true });
   const d = await s.until(id, (x) => x.status === 'done');
@@ -113,7 +113,7 @@ for (const apply of ['now', 'restart']) {
   });
 }
 
-test('실패한 앞 작업은 뒤 작업을 막고 마스터가 보고받는다', async (t) => {
+test('실패한 앞 작업은 뒤 작업을 막고 PL/PM이 보고받는다', async (t) => {
   const s = await setup(t);
   const id = await s.dept();
   await s.call('POST', `/api/depts/${id}/command`, { text: '실패시켜' });
@@ -371,7 +371,7 @@ test('파일 탐색기는 작업 폴더 안만 보여 준다', async (t) => {
   assert.equal((await list(`path=${encodeURIComponent('../')}`)).status, 403);
 });
 
-test('사장이 팀원에게 직접 시킨 일은 마스터를 거치지 않고, 다음 턴에 마스터가 안다', async (t) => {
+test('사장이 팀원에게 직접 시킨 일은 PL/PM을 거치지 않고, 다음 턴에 PL/PM이 안다', async (t) => {
   const { call, dept, until, log } = await setup(t);
   const id = await dept();
   const sent = await call('POST', `/api/depts/${id}/command`, { text: '제목 글자를 키워라', to: 'coder' });
@@ -434,7 +434,7 @@ test('접속 토큰, 다른 사이트, 다른 주소를 막는다', async (t) =>
   assert.equal((await s.call('POST', '/api/companies', { name: 'x', cwd: '/no/such/place' })).status, 400);
 });
 
-test('마스터 답과 CLI 출력 해석', () => {
+test('PL/PM 답과 CLI 출력 해석', () => {
   const failed = { text: '', result: null };
   parseAgy({ event: 'result', result: { status: 'ERROR', error: '할당량 초과' } }, failed, () => {});
   assert.equal(failed.error, '할당량 초과');
@@ -523,7 +523,7 @@ test('리서처의 Codex와 agy 인자, 프로필 목록 해석', () => {
   assert.deepEqual(parseProfiles('error: not logged in'), []);
 });
 
-test('마스터의 질문은 따로 모이고, 답하면 사라진다', async (t) => {
+test('PL/PM의 질문은 따로 모이고, 답하면 사라진다', async (t) => {
   const s = await setup(t);
   const id = await s.dept();
   const ask = async (text) => { await s.call('POST', `/api/depts/${id}/command`, { text }); return s.until(id, (x) => x.status === 'waiting' && x.ask); };
@@ -544,4 +544,62 @@ test('마스터의 질문은 따로 모이고, 답하면 사라진다', async (t
 test('질문 해석', () => {
   assert.deepEqual(guessQuestions('보고입니다. 링크는 https://a.b/?x=1 입니다.\n- **어디로 갈까요?** 정해 주세요.\n2. 언제 할까?'), [{ question: '어디로 갈까요?', options: [] }, { question: '언제 할까?', options: [] }]);
   assert.deepEqual(parseMaster('{"say":"x","status":"ask","questions":["하나?",{"question":"둘?","options":["a","a",3]},{"options":["b"]}]}').questions, [{ question: '하나?', options: [] }, { question: '둘?', options: ['a'] }]);
+});
+
+test('PL/PM이 프로젝트의 계획, 진행, 위험을 이끌고 새 목표에 맞춘다', async (t) => {
+  const s = await setup(t);
+  const id = await s.dept({ start: true });
+  const early = await s.until(id, (x) => x.project);
+  assert.deepEqual(early.project.steps.map((x) => x.state), ['doing', 'todo', 'todo']);
+  assert.equal(early.project.risks.length, 1);
+  const end = await s.until(id, (x) => x.status === 'done');
+  assert.deepEqual(end.project.steps.map((x) => x.state), ['done', 'done', 'done']);
+  assert.deepEqual(end.project.risks, [], '사라진 위험은 지운다');
+  assert.equal(end.project.doneWhen.length, 2, '적지 않은 칸은 남는다');
+  assert.deepEqual(end.prompts.filter((p) => p.outcome).map((p) => p.outcome), ['working', 'done']);
+  const lead = () => s.log().filter((l) => l.isMaster);
+  assert.match(lead()[0].input, /현황판\] 아직 비어 있다/);
+  assert.doesNotMatch(lead()[1].input, /현황판/, '이어지는 세션에는 되풀이하지 않는다');
+  await s.call('POST', `/api/depts/${id}/harness`, { goal: '두 번째 화면까지 완성' });
+  assert.equal((await s.call('GET', `/api/depts/${id}`)).data.project.stale, true);
+  await s.call('POST', `/api/depts/${id}/command`, { text: '이어서 해' });
+  await s.until(id, (x) => x.status === 'done' && tasks(x).length === 10 && !x.project.stale);
+  assert.match(lead()[2].input, /목표를 바꿨다[\s\S]*첫 화면이 휴대폰과 PC에서 열린다/);
+});
+
+test('예전 부서의 프롬프트 마스터는 PL/PM으로 이어진다', async (t) => {
+  const s = await setup(t);
+  const [plain, named] = [await s.dept({ start: true }), await s.dept({ name: '이름을 고친 부서' })];
+  await s.until(plain, (x) => x.status === 'done');
+  const old = (id, name, brief) => {
+    const dept = s.app.store.depts.get(id);
+    delete dept.led;
+    delete dept.project;
+    Object.assign(dept.roles[0], { name, brief });
+    s.app.store.saveDept(dept);
+  };
+  old(plain, '프롬프트 마스터', '사장의 지시를 해석해 팀원별 프롬프트로 쪼개고, 보고를 검토해 목표에 닿을 때까지 다음 지시를 내린다. 직접 만들지 않고 팀원에게 맡긴다.');
+  old(named, '김 실장', '내가 정한 일');
+  await s.restart();
+  const lead = async (id) => (await s.call('GET', `/api/depts/${id}`)).data.roles[0];
+  const first = await lead(plain);
+  assert.deepEqual([first.name, first.brief], [ROLE_PRESETS[0].name, ROLE_PRESETS[0].brief]);
+  assert.deepEqual([(await lead(named)).name, (await lead(named)).brief], ['김 실장', '내가 정한 일']);
+  await s.call('POST', `/api/depts/${plain}/command`, { text: '이어서 해' });
+  await s.until(plain, (x) => x.project);
+  const turn = s.log().filter((l) => l.isMaster).at(-1);
+  assert.equal(turn.session, first.sessionId, '세션이 끊기지 않는다');
+  assert.match(turn.system, /PL이자 PM으로서/);
+  assert.match(turn.input, /현황판\] 아직 비어 있다/);
+  // 옛 이름으로 다시 고치면 그 뒤로는 바꾸지 않는다
+  await s.call('POST', `/api/depts/${plain}/roles/master`, { name: '프롬프트 마스터' });
+  await s.restart();
+  assert.equal((await lead(plain)).name, '프롬프트 마스터');
+});
+
+test('현황판 해석', () => {
+  assert.equal(projectFrom(undefined), null);
+  assert.equal(projectFrom({ now: '', steps: [], done_when: 'x', risks: [{}] }), null);
+  assert.deepEqual(projectFrom({ now: ' 진행 ', steps: [{ title: '가', state: '이상함' }, { state: 'done' }, null], risks: ['비용'] }), { now: '진행', steps: [{ title: '가', state: 'todo', note: '' }], risks: [{ risk: '비용', plan: '' }] });
+  assert.deepEqual(projectFrom({ risks: [] }), { risks: [] });
 });

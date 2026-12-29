@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { newId } from './store.mjs';
 import { guessQuestions, parseMaster, rulesText, systemPrompt } from './harness.mjs';
+import { promoteLead } from './roles.mjs';
 import { listSkills } from './skills.mjs';
 
 const MAX_LOG = 300;
@@ -9,8 +10,9 @@ const LIVE = new Set(['queued', 'running']);
 
 /**
  * 부서 하나는 프롬프트(연결선)들의 목록이다.
- *  order   사장 → 마스터     task   마스터 → 팀원 (result가 보고)
- *  review  팀 → 마스터       harness 사장 → 전원
+ *  order   사장 → PL/PM      task   PL/PM → 팀원 (result가 보고)
+ *  review  팀 → PL/PM        harness 사장 → 전원
+ * PL/PM이 올린 목표 기준, 단계, 위험은 dept.project에 남는다.
  * 상태가 바뀔 때마다 pump()가 다음에 할 일을 정한다.
  */
 export class Orchestrator {
@@ -22,7 +24,7 @@ export class Orchestrator {
     this.dataFor = dataFor;
     this.running = new Map(); // 부서와 팀원 → { handle, why }. 팀원 번호는 부서마다 같을 수 있다.
     this.frozen = new Set(); // 보관하는 중이라 새 일을 시작하지 않는 부서
-    for (const dept of store.depts.values()) this.recover(dept);
+    for (const dept of store.depts.values()) { promoteLead(dept); this.recover(dept); }
   }
 
   /** 서버가 꺼질 때 돌던 작업은 대기로 돌리고, 사장이 계속을 누를 때까지 멈춰 둔다. */
@@ -37,7 +39,7 @@ export class Orchestrator {
     const now = Date.now();
     const dept = {
       id: newId('dept'), createdAt: now, prompts: [], history: [], seq: 0, round: 0, paused: false, pauseReason: '', masterStatus: 'idle',
-      herdrTabId: null, herdrPaneId: null, deliverables: [], ...input,
+      herdrTabId: null, herdrPaneId: null, deliverables: [], project: null, led: true, ...input,
       limits: { rounds: 12, parallel: 3, ...input.limits },
       harness: { version: 1, at: now, rules: [], skills: {}, ...input.harness },
     };
@@ -68,7 +70,7 @@ export class Orchestrator {
     return prompt;
   }
 
-  /** 사장이 마스터를 거치지 않고 팀원에게 바로 시킨다. 결과는 마스터의 다음 턴에 함께 알린다. */
+  /** 사장이 PL/PM을 거치지 않고 팀원에게 바로 시킨다. 결과는 PL/PM의 다음 턴에 함께 알린다. */
   direct(dept, role, text) {
     dept.directSeq = (dept.directSeq || 0) + 1;
     const task = this.add(dept, { kind: 'task', direct: true, no: `D${dept.directSeq}`, from: 'boss', to: role.id, title: text.split('\n')[0].slice(0, 60), text });
@@ -80,7 +82,10 @@ export class Orchestrator {
   setHarness(dept, change, apply = 'next') {
     const before = dept.harness;
     dept.harness = { ...before, ...pick(change, ['rules', 'skills']), version: before.version + 1, at: Date.now() };
-    if (change.goal) dept.goal = change.goal;
+    if (change.goal && change.goal !== dept.goal) {
+      dept.goal = change.goal;
+      if (dept.project) dept.project.stale = true; // 계획은 다음 턴에 PL/PM이 새 목표에 맞춘다
+    }
     const note = change.note || '하네스 변경';
     this.snapshotHarness(dept, note);
     this.add(dept, { kind: 'harness', from: 'boss', to: 'all', title: `하네스 v${dept.harness.version}`, text: note, apply, status: 'done', harnessVersion: dept.harness.version });
@@ -161,7 +166,7 @@ export class Orchestrator {
       const orders = dept.prompts.filter((p) => p.kind === 'order' && p.status === 'queued');
       const reports = tasks.filter((p) => !LIVE.has(p.status) && !p.reported);
       const busy = tasks.some((p) => LIVE.has(p.status) && !p.direct);
-      // 직접 시킨 일의 보고만으로는 마스터를 깨우지 않는다.
+      // 직접 시킨 일의 보고만으로는 PL/PM을 깨우지 않는다.
       if (orders.length || (reports.some((p) => !p.direct) && !busy)) {
         if (dept.round >= dept.limits.rounds) {
           dept.paused = true;
@@ -180,7 +185,7 @@ export class Orchestrator {
     this.touch(dept);
   }
 
-  /** 앞 작업이 실패하거나 취소되면 뒤 작업은 시작하지 않고 마스터에게 알린다. */
+  /** 앞 작업이 실패하거나 취소되면 뒤 작업은 시작하지 않고 PL/PM에게 알린다. */
   settleBlocked(dept) {
     for (let changed = true; changed;) {
       changed = false;
@@ -204,6 +209,7 @@ export class Orchestrator {
     const running = dept.prompts.filter((p) => p.kind === 'task' && LIVE.has(p.status));
     const parts = [];
     if (!lead.sessionId) parts.push(digest(dept, reports));
+    parts.push(boardText(dept, !lead.sessionId));
     for (const o of orders) parts.push(`[사장의 지시]\n${o.text}`);
     for (const r of reports) parts.push(reportText(dept, r));
     if (running.length) parts.push(`[아직 진행 중]\n${running.map((p) => `${p.no} ${nameOf(dept, p.to)}: ${p.title}`).join('\n')}`);
@@ -226,7 +232,7 @@ export class Orchestrator {
       if (review) dept.prompts.splice(dept.prompts.indexOf(review), 1);
       for (const o of orders) Object.assign(o, { status: 'queued', error: outcome.error });
       dept.paused = true;
-      dept.pauseReason = `프롬프트 마스터가 답하지 못했습니다: ${outcome.error}`;
+      dept.pauseReason = `${lead.name}의 답을 받지 못했습니다: ${outcome.error}`;
       return this.touch(dept);
     }
     for (const p of prompts) Object.assign(p, { status: 'done', endedAt: Date.now(), result: p === main ? plan.say : '', error: undefined });
@@ -237,6 +243,8 @@ export class Orchestrator {
 
   applyPlan(dept, plan, parent) {
     dept.masterStatus = plan.status;
+    parent.outcome = plan.status;
+    if (plan.project) dept.project = { ...dept.project, ...plan.project, stale: false, at: Date.now() };
     dept.ask = plan.questions.length ? { id: parent.id, questions: plan.questions } : plan.status === 'ask' ? { id: parent.id, questions: guessQuestions(plan.say), guessed: true } : null;
     for (const file of plan.deliverables) if (!dept.deliverables.includes(file)) dept.deliverables.push(file);
     for (const id of plan.cancel) { const p = find(dept, id); if (p && !p.direct) this.cancel(dept, p); }
@@ -258,7 +266,7 @@ export class Orchestrator {
     const role = dept.roles.find((r) => r.id === task.to);
     const parts = [];
     if (task.cut && role.sessionId) parts.push('[이어서] 하던 작업이 중간에 끊겼다. 이미 한 부분을 확인하고 남은 일을 끝내라.');
-    parts.push(task.direct ? `[사장의 직접 지시 ${task.no}]\n${task.text}` : `[프롬프트 마스터의 지시 ${task.no}] ${task.title}\n${task.text}`);
+    parts.push(task.direct ? `[사장의 직접 지시 ${task.no}]\n${task.text}` : `[PL/PM의 지시 ${task.no}] ${task.title}\n${task.text}`);
     for (const id of task.after) parts.push(reportText(dept, find(dept, id)));
     const outcome = await this.turn(dept, role, [task], parts.join('\n\n'));
     if (outcome.stopped) {
@@ -376,7 +384,17 @@ function reportText(dept, p) {
   return lines.join('\n');
 }
 
-/** 새 세션으로 시작한 마스터에게 지금까지의 진행을 요약해 준다. */
+/** PL/PM이 현황판을 이어서 쓰게 한다. 새 세션이거나, 아직 비었거나, 목표가 바뀐 때에만 알려 준다. */
+function boardText(dept, fresh) {
+  const { project } = dept;
+  if (!project) return '[현황판] 아직 비어 있다. 지금까지의 진행을 바탕으로 이번 답의 project를 모두 채워라.';
+  const stale = project.stale && '사장이 부서의 목표를 바꿨다. 완료 기준, 단계, 위험을 새 목표에 맞춰 다시 적어라.';
+  if (!fresh && !stale) return '';
+  const { now = '', doneWhen = [], steps = [], risks = [] } = project;
+  return ['[현황판]', stale, JSON.stringify({ now, done_when: doneWhen, steps, risks })].filter(Boolean).join('\n');
+}
+
+/** 새 세션으로 시작한 PL/PM에게 지금까지의 진행을 요약해 준다. */
 function digest(dept, skip) {
   const past = dept.prompts.filter((p) => (p.kind === 'task' || p.kind === 'order') && !LIVE.has(p.status) && !skip.includes(p)).slice(-12);
   if (!past.length) return '';

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { promoteLead } from './roles.mjs';
 import { newId } from './store.mjs';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -297,6 +298,7 @@ export class Archives {
           if (tab.dept) {
             const dept = { ...tab.dept, id: deptId, companyId: company.id, cwd: tab.cwd === company.cwd ? null : tab.cwd, herdrTabId: place?.tabId || null, herdrPaneId: paneIds[board] || null };
             for (const role of dept.roles) if (lost.has(role.sessionId)) role.sessionId = null;
+            promoteLead(dept);
             this.store.depts.set(dept.id, dept);
             this.orchestrator.touch(dept);
             this.store.flush(dept.id);

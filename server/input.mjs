@@ -70,7 +70,7 @@ export function rolesFrom(input, whole = true) {
       sessionId: null, turns: 0,
     };
   });
-  if (whole && roles.filter((r) => r.kind === 'master').length !== 1) throw bad('프롬프트 마스터는 한 명이어야 합니다.');
+  if (whole && roles.filter((r) => r.kind === 'master').length !== 1) throw bad('PL/PM은 한 명이어야 합니다.');
   if (whole && !roles.some((r) => r.kind !== 'master' && r.enabled)) throw bad('팀원을 한 명 이상 골라 주세요.');
   return roles;
 }

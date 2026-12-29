@@ -116,7 +116,7 @@ export function openWizard({ state, company, tab, done }) {
       if (skills) fill();
       else api('GET', `/api/skills?company=${company.id}&cwd=${encodeURIComponent(draft.cwd.trim())}${draft.roles.filter((r) => r.enabled && (r.open?.cwd || r.cwd)).map((r) => `&also=${encodeURIComponent(r.open?.cwd || r.cwd)}`).join('')}`).then((r) => { skills = r; fill(); }, (e) => { list.textContent = e.message; });
       return [
-        h('label.check', h('input', { type: 'checkbox', checked: draft.start, onchange: (e) => { draft.start = e.target.checked; show(); } }), '만들자마자 목표를 프롬프트 마스터에게 전달'),
+        h('label.check', h('input', { type: 'checkbox', checked: draft.start, onchange: (e) => { draft.start = e.target.checked; show(); } }), '만들자마자 목표를 PL/PM에게 전달'),
         list,
       ];
     };

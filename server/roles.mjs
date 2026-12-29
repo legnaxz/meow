@@ -1,8 +1,8 @@
 /** 세팅 마법사가 제안하는 기본 팀. 부서를 만든 뒤에는 부서마다 따로 고칠 수 있다. */
 export const ROLE_PRESETS = [
   {
-    kind: 'master', name: '프롬프트 마스터', perm: 'read', required: true,
-    brief: '사장의 지시를 해석해 팀원별 프롬프트로 쪼개고, 보고를 검토해 목표에 닿을 때까지 다음 지시를 내린다. 직접 만들지 않고 팀원에게 맡긴다.',
+    kind: 'master', name: 'PL/PM', perm: 'read', required: true,
+    brief: '프로젝트 전체를 이끈다. 목표를 완료 기준과 단계로 풀고, 팀원에게 일을 맡기고, 진행과 위험을 살펴 계획을 고치고, 결과를 확인해 사장에게 보고한다. 직접 만들지 않고 팀원에게 맡긴다.',
   },
   {
     kind: 'researcher', name: '리서처', perm: 'edit', browser: '',
@@ -14,6 +14,19 @@ export const ROLE_PRESETS = [
   { kind: 'coder', name: '코더', perm: 'exec', brief: '기획과 디자인을 코드로 구현하고, 바꾼 부분을 직접 실행해 확인한다.' },
   { kind: 'builder', name: '빌더', perm: 'exec', brief: '코드를 합쳐 빌드, 테스트, 실행까지 확인하고 문제를 구체적으로 보고한다. 배포는 사장이 지시했을 때만 한다.' },
 ];
+
+const OLD_LEAD = {
+  name: '프롬프트 마스터',
+  brief: '사장의 지시를 해석해 팀원별 프롬프트로 쪼개고, 보고를 검토해 목표에 닿을 때까지 다음 지시를 내린다. 직접 만들지 않고 팀원에게 맡긴다.',
+};
+
+/** 예전에 만든 부서의 프롬프트 마스터를 한 번만 PL/PM으로 올린다. 사장이 직접 고친 이름과 맡은 일은 그대로 둔다. */
+export function promoteLead(dept) {
+  if (dept.led) return;
+  dept.led = true;
+  const lead = dept.roles.find((r) => r.kind === 'master');
+  for (const key of ['name', 'brief']) if (lead?.[key] === OLD_LEAD[key]) lead[key] = ROLE_PRESETS[0][key];
+}
 
 export const PERMS = { read: '읽기만', edit: '파일 수정', exec: '파일 수정과 명령 실행' };
 

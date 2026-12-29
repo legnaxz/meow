@@ -1,9 +1,9 @@
-import { act, h, rich } from './dom.js';
+import { act, h } from './dom.js';
 
 const drafts = new Map(); // 다른 탭에 다녀와도 고르던 답이 남는다
 
-/** 프롬프트 마스터가 사장에게 묻는 것만 모은 카드. 고르거나 적어서 여기서 바로 답한다. */
-export function askCard({ ask, say, send, retell }) {
+/** PL/PM이 사장에게 묻는 것만 모은 카드. 고르거나 적어서 여기서 바로 답한다. */
+export function askCard({ ask, lead, send, retell }) {
   const { questions, guessed } = ask;
   if (!drafts.has(ask.id)) drafts.set(ask.id, questions.map(() => ({ picked: '', typed: '' })));
   const answers = drafts.get(ask.id);
@@ -30,9 +30,8 @@ export function askCard({ ask, say, send, retell }) {
   };
 
   return h('section.ask', { 'aria-label': '사장에게 묻는 질문' },
-    h('header', h('h2', free ? '프롬프트 마스터가 답을 기다립니다' : questions.length > 1 ? `답이 필요한 질문 ${questions.length}개` : '답이 필요한 질문'), h('small', '프롬프트 마스터가 물었습니다')),
-    free ? [rich(say), field(answers[0], '답', false)] : h(`ol${questions.length > 1 ? '.many' : ''}`, questions.map(item)),
+    h('header', h('h2', free ? '답을 기다리고 있습니다' : questions.length > 1 ? `답이 필요한 질문 ${questions.length}개` : '답이 필요한 질문'), h('small', free ? `${lead}의 보고를 아래에서 읽고 답해 주세요` : `${lead}의 질문입니다`)),
+    free ? field(answers[0], '답', false) : h(`ol${questions.length > 1 ? '.many' : ''}`, questions.map(item)),
     h('footer',
-      !free && say && h('details', h('summary', '왜 묻는지 보기'), rich(say)),
       guessed && h('button', { onclick: act(retell) }, '질문만 다시 정리시키기'), button));
 }

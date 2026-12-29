@@ -26,6 +26,12 @@ const say = (text) => out({ type: 'assistant', message: { content: [{ type: 'tex
 const tool = (name, input_) => out({ type: 'assistant', message: { content: [{ type: 'tool_use', name, input: input_ }] } });
 const block = (value) => `\`\`\`json\n${JSON.stringify(value)}\n\`\`\``;
 
+const board = {
+  now: '첫 화면의 범위를 정하는 중입니다.', done_when: ['첫 화면이 휴대폰과 PC에서 열린다', '가격과 배송 안내가 보인다'],
+  steps: [{ title: '범위와 문구 정리', state: 'doing', note: '기획자와 마케팅이 함께 진행' }, { title: '시안 만들기', state: 'todo' }, { title: '구현과 실행 확인', state: 'todo' }],
+  risks: [{ risk: '원두 가격이 아직 정해지지 않음', plan: '임시 가격으로 만들고 확정되면 바꿈' }],
+};
+
 let text;
 if (isMaster) {
   await wait(delay);
@@ -35,7 +41,7 @@ if (isMaster) {
   else if (input.includes('무한')) text = block({ say: '계속합니다', status: 'working', tasks: [{ id: 'a', to: 'coder', title: '무한 반복', prompt: '무한 반복' }] });
   else if (input.includes('[사장의 지시]')) {
     text = block({
-      say: '기획과 디자인을 먼저 정리하고 구현으로 넘기겠습니다.', status: 'working',
+      say: '기획과 디자인을 먼저 정리하고 구현으로 넘기겠습니다.', status: 'working', project: board,
       tasks: [
         { id: 'plan', to: 'planner', title: '화면 범위 정리', prompt: '첫 화면의 범위와 완료 기준을 정리하라.' },
         { id: 'copy', to: 'marketing', title: '첫 화면 문구', prompt: input.includes('실패시켜') ? '실패하기' : '첫 화면 문구를 써라.' },
@@ -44,7 +50,7 @@ if (isMaster) {
         { id: 'build', to: 'builder', title: '빌드와 실행 확인', prompt: '빌드하고 실행을 확인하라.', after: ['code'] },
       ],
     });
-  } else text = block({ say: '첫 화면이 완성되었습니다. **index.html**을 열어 확인해 주세요.', status: 'done', tasks: [], deliverables: ['index.html'] });
+  } else text = block({ say: '첫 화면이 완성되었습니다. **index.html**을 열어 확인해 주세요.', status: 'done', tasks: [], deliverables: ['index.html'], project: { now: '첫 화면을 만들고 실행까지 확인했습니다.', steps: board.steps.map((x) => ({ ...x, state: 'done' })), risks: [] } });
 } else {
   tool('Skill', { skill: 'alpha' });
   await wait(delay);

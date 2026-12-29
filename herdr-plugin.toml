@@ -2,7 +2,7 @@ id = "legnaxz.meow"
 name = "Meow"
 version = "0.1.0"
 min_herdr_version = "0.7.0"
-description = "스페이스는 회사, 탭은 부서. 프롬프트 마스터가 팀을 지휘하는 웹 화면"
+description = "스페이스는 회사, 탭은 부서. PL/PM이 프로젝트를 이끄는 웹 화면"
 platforms = ["linux", "macos"]
 
 # 빌드 단계가 없습니다. Node 20 이상만 있으면 `herdr plugin link`로 바로 동작합니다.
