@@ -3,7 +3,7 @@ import { askCard } from './ask.js';
 import { openChat } from './chat.js';
 import { dataPanel } from './data.js';
 import { deviceButtons, devicesChanged } from './devices.js';
-import { act, api, confirmBox, DEPT_STATUS, h, icon, menu, modal, rich, STATUS, time, toast } from './dom.js';
+import { act, api, confirmBox, DEPT_STATUS, h, icon, keepFocus, menu, modal, rich, STATUS, time, toast } from './dom.js';
 import { exploded } from './draw.js';
 import { fileTree } from './files.js';
 import { folderField } from './folders.js';
@@ -13,11 +13,12 @@ import { mark } from './marks.js';
 import { openCompany, openWizard, roleControls, ruleEditor, skillPicker } from './wizard.js';
 
 const $ = (id) => document.getElementById(id);
-const ui = { company: localStorage.getItem('meow-company'), dept: localStorage.getItem('meow-dept'), panel: null, selected: null, chat: null, open: new Set(), draft: null, apply: 'next', role: null, to: '', files: localStorage.getItem('meow-files') !== 'off' };
+const ui = { company: localStorage.getItem('meow-company'), dept: localStorage.getItem('meow-dept'), panel: null, selected: null, chat: null, open: new Set(), draft: null, apply: 'next', role: null, roleWas: '', to: '', files: localStorage.getItem('meow-files') !== 'off' };
 let state = null;
 let dept = null;
 let view = null; // 현재 부서 화면의 고정 요소들
 let knownTabs = null;
+let drawnState = '';
 
 const PANELS = { flow: '흐름', session: '세션', harness: '하네스', skill: '스킬', output: '산출물', data: '데이터', git: 'GitHub' };
 const THEMES = { auto: '흑백 (자동)', ink: '흑백 어둡게', paper: '흑백 밝게', catppuccin: 'Catppuccin', 'tokyo-night': 'Tokyo Night', gruvbox: 'Gruvbox', 'catppuccin-latte': 'Catppuccin Latte (밝게)' };
@@ -36,8 +37,8 @@ async function loadState() {
   if (!company?.depts.some((d) => d.id === ui.dept)) { ui.dept = company?.depts[0]?.id || null; ui.draft = null; }
   localStorage.setItem('meow-company', ui.company || '');
   localStorage.setItem('meow-dept', ui.dept || '');
-  drawRail();
-  drawTabs();
+  const seen = JSON.stringify([state, ui.company, ui.dept]);
+  if (seen !== drawnState) { drawnState = seen; keepFocus(() => { drawRail(); drawTabs(); }); } // 바뀐 것이 없으면 열어 둔 테마 목록 등을 건드리지 않는다
   noticeNewTabs();
   devicesChanged();
   const asking = state.companies.flatMap((c) => c.depts).filter((d) => d.asking).length;
@@ -50,15 +51,21 @@ async function loadDept() {
   if (id !== ui.dept) return;
   dept = next;
   if (!dept) ui.chat?.close();
-  drawMain();
+  keepFocus(drawMain);
   ui.chat?.update(dept);
 }
 
 const refresh = async () => { await loadState(); await loadDept(); };
 const current = () => state.companies.find((c) => c.id === ui.company);
 
-function pickCompany(id) { ui.company = id; ui.dept = null; reset(); refresh().catch((e) => toast(e.message)); }
-function pickDept(id) { ui.dept = id; reset(); refresh().catch((e) => toast(e.message)); }
+const failed = (error) => toast(error.message, { error: true });
+const pickCompany = (id) => leave(() => { ui.company = id; ui.dept = null; reset(); refresh().catch(failed); });
+const pickDept = (id) => leave(() => { ui.dept = id; reset(); refresh().catch(failed); });
+/** 고치다 만 하네스, 스킬, 팀원 설정이 있으면 버려도 되는지 먼저 묻는다. */
+function leave(go) {
+  if (!ui.draft && !(ui.role && JSON.stringify(ui.role) !== ui.roleWas)) { go(); return; }
+  confirmBox('저장하지 않은 변경', '고친 내용을 아직 적용하지 않았습니다. 지금 나가면 사라집니다.', '버리고 나가기', () => { ui.draft = null; ui.role = null; go(); });
+}
 function reset() { ui.chat?.close(); ui.selected = null; ui.open.clear(); ui.draft = null; ui.role = null; ui.to = ''; view = null; }
 
 /** herdr에서 새로 연 탭을 발견하면 세팅 마법사를 띄운다. */
@@ -85,20 +92,25 @@ function wizard(company, tab) {
 // ── 회사와 탭 ──────────────────────────────
 
 function drawRail() {
-  $('rail').replaceChildren(
-    h('div.brand', 'Meow'),
-    h('nav', state.companies.map((c) => h(`div.company${c.id === ui.company ? '.on' : ''}`, { oncontextmenu: (e) => companyMenu(e, c) }, h('button.pickco', { 'aria-current': c.id === ui.company ? 'true' : null, onclick: () => pickCompany(c.id) },
-      h('b', c.name), h('small', c.depts.length ? `부서 ${c.depts.length}` : '부서 없음', c.depts.some((d) => d.status === 'running') && ' · 진행 중', c.depts.some((d) => d.asking) && h('strong', ' · 답 필요'))), h('button.more', { 'aria-label': `${c.name} 메뉴`, 'aria-haspopup': 'menu', onclick: (e) => companyMenu(e, c) }, icon('more'))))),
-    h('button.rail-more', { 'aria-expanded': String(railOpen), onclick: () => toggleRail(!railOpen) }, '메뉴'),
-    h(`div.rail-rest${railOpen ? '.open' : ''}`, h('button.new', { onclick: () => openCompany({ herdr: state.herdr.connected, done: pickCompany }) }, '새 회사'),
-    state.archives.length > 0 && h('button.new.box', { onclick: () => openArchives({ state, done: goTo }) }, `보관함 ${state.archives.length}`) || '',
+  const rail = $('rail');
+  if (!rail.children.length) rail.append(h('div.brand', 'Meow'), h('nav'), h('button.rail-more', { 'aria-expanded': 'false', onclick: () => toggleRail(!railOpen) }, '메뉴'), h('div.rail-rest'));
+  rail.querySelector('nav').replaceChildren(...state.companies.map((c) => h(`div.company${c.id === ui.company ? '.on' : ''}`, { oncontextmenu: (e) => companyMenu(e, c) }, h('button.pickco', { 'data-k': `co-${c.id}`, 'aria-current': c.id === ui.company ? 'true' : null, onclick: () => pickCompany(c.id) },
+    h('b', c.name), h('small', c.depts.length ? `부서 ${c.depts.length}` : '부서 없음', c.depts.some((d) => d.status === 'running') && ' · 진행 중', c.depts.some((d) => d.asking) && h('strong', ' · 답 필요'))), h('button.more', { 'data-k': `more-${c.id}`, 'aria-label': `${c.name} 메뉴`, 'aria-haspopup': 'menu', onclick: (e) => companyMenu(e, c) }, icon('more')))));
+  // 진행 상황은 자주 바뀐다. 그때마다 새로 그리면 펼쳐 둔 테마 목록이 닫히므로 이 칸의 내용이 바뀔 때만 그린다.
+  const rest = rail.querySelector('.rail-rest');
+  const key = JSON.stringify([state.herdr, state.engines, state.devices, state.archives]);
+  if (rest.dataset.key === key) return;
+  rest.dataset.key = key;
+  rest.replaceChildren(
+    h('button.new', { 'data-k': 'new', onclick: () => openCompany({ herdr: state.herdr.connected, done: pickCompany }) }, '새 회사'),
+    state.archives.length > 0 ? h('button.new.box', { 'data-k': 'archives', onclick: () => openArchives({ state, done: goTo }) }, `보관함 ${state.archives.length}`) : '',
     h('div.foot',
       deviceButtons(state),
       h(`small.${state.herdr.connected ? 'ok' : 'no'}`, state.herdr.connected ? 'herdr 연결됨' : 'herdr 연결 안 됨'),
       state.engines.map((e) => h(`small.${e.ok ? 'ok' : 'no'}`, { title: e.problem || `사용 가능 ${e.version || ''}` }, mark(e.id, true), `${e.label} ${e.ok ? '' : e.problem ? '업데이트 필요' : '없음'}`)),
-      h('button', { onclick: act(async () => { await api('POST', '/api/engines'); toast('CLI와 모델 목록을 다시 읽었습니다.'); }) }, 'CLI 다시 찾기'),
-      h('select', { 'aria-label': '테마', onchange: (e) => meowTheme(e.target.value) },
-        Object.entries(THEMES).map(([id, label]) => h('option', { value: id, selected: meowTheme() === id }, label))))));
+      h('button', { 'data-k': 'rescan', onclick: act(async () => { await api('POST', '/api/engines'); toast('CLI와 모델 목록을 다시 읽었습니다.'); }) }, 'CLI 다시 찾기'),
+      h('select', { 'data-k': 'theme', 'aria-label': '테마', onchange: (e) => meowTheme(e.target.value) },
+        Object.entries(THEMES).map(([id, label]) => h('option', { value: id, selected: meowTheme() === id }, label)))));
 }
 
 /** 좁은 화면에서는 회사 목록 말고는 메뉴 하나에 모은다. 넓은 화면에서는 늘 펼쳐져 있다. */
@@ -111,7 +123,7 @@ function toggleRail(on) {
 addEventListener('click', (e) => { if (railOpen && (!e.target.closest('.rail-rest, .rail-more') || e.target.closest('.rail-rest button'))) toggleRail(false); });
 addEventListener('keydown', (e) => { if (railOpen && e.key === 'Escape') { toggleRail(false); $('rail').querySelector('.rail-more').focus(); } });
 
-const goTo = (company, id) => { ui.company = company; ui.dept = id || null; reset(); refresh().catch((e) => toast(e.message)); };
+const goTo = (company, id) => { ui.company = company; ui.dept = id || null; reset(); refresh().catch(failed); };
 
 function companyMenu(event, c) {
   menu(event, [
@@ -121,7 +133,7 @@ function companyMenu(event, c) {
       return h('form.body', { onsubmit: (e) => { e.preventDefault(); act(async () => { await api('POST', `/api/companies/${c.id}`, { name: name.value }); close(); await refresh(); })(); } }, name, h('div.actions', h('button.primary', '바꾸기')));
     })],
     c.cwd && ['폴더 경로 복사', act(async () => { await navigator.clipboard.writeText(c.cwd); toast('폴더 경로를 복사했습니다.'); })],
-    ['보관하기', () => openArchive(c, () => { reset(); refresh().catch((e) => toast(e.message)); })],
+    ['보관하기', () => openArchive(c, () => { reset(); refresh().catch(failed); })],
     state.archives.length > 0 && ['보관함 열기', () => openArchives({ state, done: goTo })],
     !c.linked && !c.depts.length && ['목록에서 지우기', () => removeCompany(c)],
   ]);
@@ -134,7 +146,7 @@ function drawTabs() {
   if (!company) { $('tabs').replaceChildren(); return; }
   $('tabs').replaceChildren(
     h('nav',
-      company.depts.map((d) => h(`button.tab.${d.asking ? 'waiting' : d.status}${d.id === ui.dept ? '.on' : ''}`, { 'aria-current': d.id === ui.dept ? 'page' : null, onclick: () => pickDept(d.id) }, h('b', d.name), h('small.state', d.asking ? '답 필요' : DEPT_STATUS[d.status]))),
+      company.depts.map((d) => h(`button.tab.${d.asking ? 'waiting' : d.status}${d.id === ui.dept ? '.on' : ''}`, { 'data-k': `tab-${d.id}`, 'aria-current': d.id === ui.dept ? 'page' : null, onclick: () => pickDept(d.id) }, h('b', d.name), h('small.state', d.asking ? '답 필요' : DEPT_STATUS[d.status]))),
       company.newTabs.map((t) => h('button.tab.blank', { onclick: () => wizard(company, t) }, h('b', t.label), h('small', '세팅하기'))),
       h('button.tab.add', { onclick: () => wizard(company) }, h('b', '새 부서'))));
 }
@@ -183,7 +195,7 @@ function buildView(main) {
   view.side = h('section.panel', { 'aria-label': '부서 패널 내용' }, view.panelHead, view.panel);
   main.replaceChildren(view.files,
     h('section.stage', view.head, h('div.work', view.say, view.graph,
-      h('div.composer', input, h('div', h('label.to', '받는 사람', to), h('button.rule-all', { onclick: rule, 'aria-label': '이 탭 전체 규칙으로' }, h('span', '이 탭 전체 '), '규칙으로'), sendButton)))),
+      h('div.composer', input, h('kbd', { title: '/ 키를 누르면 여기로 옵니다', 'aria-hidden': 'true' }, '/'), h('div', h('label.to', '받는 사람', to), h('button.rule-all', { onclick: rule, 'aria-label': '이 탭 전체 규칙으로' }, h('span', '이 탭 전체 '), '규칙으로'), sendButton)))),
     view.side, view.strip);
 }
 
@@ -230,7 +242,7 @@ function drawHead() {
   drawSay(asking);
 }
 
-const removeDept = () => confirmBox('부서 지우기', `"${dept.name}"의 대화 기록과 하네스를 지웁니다. 작업 폴더의 파일과 herdr 탭은 그대로 남습니다.`, '지우기', async () => { await api('DELETE', `/api/depts/${dept.id}`); ui.dept = null; reset(); await refresh(); });
+const removeDept = () => confirmBox('부서 지우기', `"${dept.name}"의 대화 기록과 하네스를 지웁니다. 되돌릴 수 없습니다. 작업 폴더의 파일과 herdr 탭은 그대로 남습니다. 기록을 남겨 두려면 회사 메뉴의 보관하기를 쓰세요.`, '지우기', async () => { await api('DELETE', `/api/depts/${dept.id}`); ui.dept = null; reset(); await refresh(); });
 
 /** 마스터가 사장에게 하는 말. 물어본 것이 있으면 질문 카드가 이 자리를 차지한다. */
 function drawSay(asking) {
@@ -280,7 +292,8 @@ function openSession({ node, prompt }) {
 }
 
 /** 오른쪽 패널은 평소에 접혀 있다. 같은 이름을 다시 누르면 접힌다. */
-function showPanel(id) {
+function showPanel(id) { leave(() => openPanel(id)); }
+function openPanel(id) {
   ui.panel = id;
   ui.draft = null;
   ui.role = null;
@@ -291,7 +304,7 @@ function showPanel(id) {
 function drawPanel() {
   $('main').classList.toggle('with-panel', Boolean(ui.panel));
   view.strip.replaceChildren(...Object.entries(PANELS).map(([id, label]) => h(`button${ui.panel === id ? '.on' : ''}`, {
-    'aria-expanded': String(ui.panel === id), onclick: () => { showPanel(ui.panel === id ? null : id); view.strip.children[Object.keys(PANELS).indexOf(id)].focus(); },
+    'data-k': `panel-${id}`, 'aria-expanded': String(ui.panel === id), onclick: () => keepFocus(() => showPanel(ui.panel === id ? null : id)),
   }, label)));
   view.side.hidden = !ui.panel;
   if (!ui.panel) { view.panel.replaceChildren(); view.panel.dataset.panel = ''; return; }
@@ -318,7 +331,7 @@ function flow() {
 function entry(p) {
   if (p.kind === 'harness') return h('div.entry.rulebar', h('b', p.title), h('span', `${p.text} · ${APPLY[p.apply][0]}`), h('small', time(p.at)));
   const box = h(`details.entry.${p.status}`, { open: ui.open.has(p.id), ontoggle: (e) => { if (e.target !== box) return; if (box.open) ui.open.add(p.id); else ui.open.delete(p.id); } },
-    h('summary', h('span.route', `${nameOf(p.from)} → ${nameOf(p.to)}`), h('em', STATUS[p.status]), h('b', p.no ? `${p.no} ${p.title}` : p.title),
+    h('summary', { 'data-k': `flow-${p.id}` }, h('span.route', `${nameOf(p.from)} → ${nameOf(p.to)}`), h('em', STATUS[p.status]), h('b', p.no ? `${p.no} ${p.title}` : p.title),
       h('small.mono', time(p.startedAt || p.at), p.sessionId && ` · 세션 ${p.sessionId.slice(0, 8)}`, p.harnessVersion && ` · 하네스 v${p.harnessVersion}`)));
   if (!ui.open.has(p.id)) { box.addEventListener('toggle', () => { if (box.open && box.children.length === 1) fill(); }); return box; }
   fill();
@@ -326,13 +339,13 @@ function entry(p) {
 
   function fill() {
     box.append(h('div.detail',
-      h('h5', '보낸 프롬프트'), h('pre', p.sent || p.text),
+      h('h3', '보낸 프롬프트'), h('pre', p.sent || p.text),
       p.after.length > 0 && h('p.hint', `함께 전달된 보고: ${p.after.map((id) => { const a = dept.prompts.find((x) => x.id === id); return a ? `${a.no} ${nameOf(a.to)}` : ''; }).join(', ')}`),
-      p.log.length > 0 && h('h5', '세션에서 한 일'),
+      p.log.length > 0 && h('h3', '세션에서 한 일'),
       p.log.length > 0 && h('div.log', p.log.slice(-60).map((l) => h(`div.${l.kind}`, h('small', time(l.at)), h('span', l.text.length > 400 ? `${l.text.slice(0, 400)}…` : l.text)))),
-      p.result && [h('h5', p.kind === 'task' ? '보고' : '답'), rich(p.result)],
-      p.error && [h('h5', '오류'), h('pre', p.error)],
-      p.files.length > 0 && [h('h5', '바꾼 파일'), h('div.files', p.files.map(fileButton))],
+      p.result && [h('h3', p.kind === 'task' ? '보고' : '답'), rich(p.result)],
+      p.error && [h('h3', '오류'), h('pre', p.error)],
+      p.files.length > 0 && [h('h3', '바꾼 파일'), h('div.files', p.files.map(fileButton))],
       p.kind === 'task' && ['queued', 'running'].includes(p.status) && h('button', { onclick: act(() => api('POST', `/api/depts/${dept.id}/cancel`, { promptId: p.id })) }, '이 작업 취소')));
   }
 }
@@ -357,6 +370,7 @@ function session() {
         h('div.actions', h('button', { onclick: () => { ui.role = null; drawMain(); } }, '취소'), h('button.primary', {
           onclick: act(async () => { const { name, brief, engine, model, effort, speed, perm, enabled, cwd, browser } = ui.role; await api('POST', `/api/depts/${dept.id}/roles/${r.id}`, { name, brief, engine, model, effort, speed, perm, enabled, cwd, browser }); ui.role = null; await loadDept(); }),
         }, '저장')));
+      ui.roleWas = JSON.stringify(ui.role);
       view.panel.replaceChildren(box);
     };
     const row = (k, v) => [h('dt', k), h('dd', v)];
@@ -406,9 +420,9 @@ function harness() {
       ['프롬프트', `지금까지 ${dept.prompts.filter((p) => p.kind === 'task').length}건`, 'slot'],
     ]), h('figcaption', `하네스 v${dept.harness.version} 분해도. 아래층부터 순서대로 모든 세션에 들어갑니다.`)),
     h('label', '목표', h('textarea', { rows: 4, value: draft.goal, oninput: (e) => { draft.goal = e.target.value; dirty(); } })),
-    h('h5', '규칙'), ruleEditor(draft.rules, dirty),
+    h('h3', '규칙'), ruleEditor(draft.rules, dirty),
     applyBar((apply) => api('POST', `/api/depts/${dept.id}/harness`, { goal: draft.goal, rules: draft.rules, note: '규칙과 목표 수정', apply })),
-    past.length > 0 && h('h5', '이전 버전'),
+    past.length > 0 && h('h3', '이전 버전'),
     ...past.map((v) => h('div.version', h('b', `v${v.version}`), h('span', v.note), h('small', time(v.at)), h('button', {
       onclick: act(async () => { const r = await api('POST', `/api/depts/${dept.id}/rollback`, { version: v.version, apply: ui.apply }); ui.draft = null; toast(`v${v.version} 내용으로 하네스 v${r.version}을 만들었습니다.`); await loadDept(); }),
     }, '되돌리기'))),
@@ -445,8 +459,8 @@ function output() {
   return [
     h('p.mono.hint', dept.cwd),
     !by.size && !dept.deliverables.length && h('p.hint', '아직 만들어진 파일이 없습니다.'),
-    dept.deliverables.length > 0 && h('h5', '마스터가 고른 산출물'), h('div.files', dept.deliverables.map(fileButton)),
-    rest.length > 0 && h('h5', '바뀐 파일'), h('div.files', rest.map((f) => fileButton(f, by.get(f)))),
+    dept.deliverables.length > 0 && h('h3', '마스터가 고른 산출물'), h('div.files', dept.deliverables.map(fileButton)),
+    rest.length > 0 && h('h3', '바뀐 파일'), h('div.files', rest.map((f) => fileButton(f, by.get(f)))),
   ];
 }
 
@@ -469,27 +483,37 @@ function schedule(kind) {
   timer = setTimeout(async () => {
     const jobs = pending;
     pending = { state: false, dept: false };
-    try { if (jobs.state) await loadState(); if (jobs.dept || (jobs.state && ui.dept !== dept?.id)) await loadDept(); } catch (error) { toast(error.message); }
+    try { if (jobs.state) await loadState(); if (jobs.dept || (jobs.state && ui.dept !== dept?.id)) await loadDept(); } catch (error) { if (!dropped) failed(error); }
     timer = null;
     if (pending.state || pending.dept) schedule(pending.state ? 'state' : 'dept');
   }, 200);
 }
 
 let dropped = false;
+/** 끊긴 동안에는 화면이 옛 상태이므로 다시 이어질 때까지 알린다. */
+function offline(on) {
+  dropped = on;
+  document.body.classList.toggle('offline', on);
+  $('link').textContent = on ? '서버와 연결이 끊겨 화면이 멈춰 있습니다. 다시 연결하는 중입니다.' : '';
+}
+addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.defaultPrevented || !view || document.querySelector('dialog[open], .menu') || e.target.closest('input, textarea, select')) return;
+  if (e.key === '/') { e.preventDefault(); view.input.focus(); }
+  if (e.key === 'Escape' && ui.panel && !railOpen) showPanel(null);
+});
 function listen() {
   const events = new EventSource('/api/events');
   events.onmessage = (event) => {
     const message = JSON.parse(event.data);
     if (message.type === 'dept') { schedule('state'); if (message.id === ui.dept) schedule('dept'); } else schedule('state');
   };
-  events.onopen = () => { if (dropped) { dropped = false; toast('다시 연결했습니다.'); refresh().catch(() => {}); } };
+  events.onopen = () => { if (dropped) { offline(false); toast('다시 연결했습니다.'); refresh().catch(() => {}); } };
   events.onerror = () => {
-    if (!dropped) toast('서버와 연결이 끊겼습니다. 다시 연결하는 중입니다.');
-    dropped = true;
+    offline(true);
     // 401 같은 답을 받으면 브라우저가 스스로 다시 잇지 않는다. 접속 토큰이 바뀌는 순간에 생긴다.
     if (events.readyState === EventSource.CLOSED) setTimeout(listen, 3000);
   };
 }
 listen();
 
-refresh().catch((error) => toast(error.message));
+refresh().catch(failed);

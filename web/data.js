@@ -23,7 +23,7 @@ function build(id) {
     const all = [...info.sources, ...me.dept.data.filter((d) => d.gone)];
     const group = (type, title, empty, ...buttons) => {
       const rows = all.filter((s) => s.type === type);
-      return h('section', h('h5', title),
+      return h('section', h('h3', title),
         rows.map((s) => h('label.source-pick', h('input', { type: 'checkbox', checked: on.has(s.key), onchange: act(async (e) => {
           e.target.checked ? on.add(s.key) : on.delete(s.key);
           try { await save([...on]); } catch (error) { me.load(); throw error; }

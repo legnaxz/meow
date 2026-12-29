@@ -11,9 +11,11 @@
 <script src="/theme.js"></script>
 </head>
 <body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
 <aside id="rail" aria-label="회사"></aside>
 <header id="tabs" aria-label="부서"></header>
-<main id="main"></main>
+<main id="main" tabindex="-1"></main>
+<div id="link" role="status"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script type="module" src="/app.js"></script>
 </body>

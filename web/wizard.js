@@ -88,7 +88,7 @@ export function openWizard({ state, company, tab, done }) {
       }, { perm: false })),
       draft.roles.filter((r) => !r.open).map((r) => roleRow(r)),
       tab?.sessions?.length > 0 && [
-        h('h5', '이 탭에 열려 있던 세션'),
+        h('h3', '이 탭에 열려 있던 세션'),
         h('p.hint', '고른 세션은 지금 폴더와 대화 그대로 팀원이 됩니다. 같은 대화가 두 곳에서 갈라지지 않도록 터미널에 떠 있는 쪽은 꺼집니다.'),
         draft.roles.filter((r) => r.open).map((r) => roleRow(r)),
         tab.sessions.filter((s) => s.problem).map((s) => h('p.hint', `${s.agent} (${s.cwd}): ${s.problem}`)),

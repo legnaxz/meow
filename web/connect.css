@@ -1,6 +1,6 @@
 /* 기기, 데이터 영역, GitHub. 색은 style.css의 테마 변수만 쓴다. */
 .connect section + section { margin-top: 24px; }
-.connect h5 { margin-top: 20px; }
+.connect h3 { margin-top: 20px; }
 .connect > .hint + .access { margin-top: 12px; }
 .connect .line > span { flex: none; display: flex; align-items: center; }
 .connect .actions.start { justify-content: flex-start; margin-top: 10px; }

@@ -1,4 +1,4 @@
-import { act, api, h, icon, rich, STATUS, time } from './dom.js';
+import { act, api, elapsed, h, icon, rich, STATUS, time } from './dom.js';
 import { engineName, mark } from './marks.js';
 
 const SHOWN = 30;
@@ -78,7 +78,7 @@ export function openChat({ dept: first, id, prompt, fileButton, onSettings, onCl
       r.kind === 'master' && dept.ask?.id === p.id && dept.ask.questions.length > 0 && h('div.asked', h('b', '사장에게 묻는 질문'), dept.ask.questions.map((q) => h('p', q.question))),
       p.error && h('pre.err', p.error),
       p.files.length > 0 && h('div.files', p.files.map((f) => fileButton(f))),
-      p.status === 'running' && h('div.live', h('i', { 'aria-hidden': 'true' }), h('span', '일하는 중')),
+      p.status === 'running' && h('div.live', h('i', { 'aria-hidden': 'true' }), h('span', '일하는 중 · ', elapsed(p.startedAt || p.at))),
       p.kind === 'task' && ['queued', 'running'].includes(p.status) && h('button', { onclick: act(() => api('POST', `/api/depts/${dept.id}/cancel`, { promptId: p.id })) }, '이 작업 취소'));
   }
 

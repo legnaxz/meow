@@ -28,29 +28,36 @@ export function icon(name) {
 }
 
 export async function api(method, url, body) {
-  const res = await fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  let res;
+  try { res = await fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined }); } catch { throw new Error('서버에 연결하지 못했습니다. 컴퓨터에서 meow가 켜져 있는지 확인하고 다시 해 주세요.'); }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `요청이 실패했습니다 (${res.status}).`);
+  if (!res.ok) throw new Error(data.error || `요청을 처리하지 못했습니다. 다시 해 보고, 계속되면 meow를 껐다 켜 주세요. (${res.status})`);
   return data;
 }
 
 let toastTimer;
-export function toast(message) {
+/** 짧은 알림. 오류는 읽기 전에 사라지지 않도록 닫을 때까지 둔다. */
+export function toast(message, { error = false } = {}) {
   const box = document.getElementById('toast');
   // showModal로 연 창 위에도 보이도록 가장 위 창 안으로 옮긴다.
   ([...document.querySelectorAll('dialog[open]')].pop() || document.body).append(box);
-  box.textContent = message;
+  const hide = () => box.classList.remove('on');
+  box.setAttribute('role', error ? 'alert' : 'status');
+  box.classList.toggle('error', error);
+  box.replaceChildren(h('span', message), error ? h('button.icon', { onclick: hide, 'aria-label': '알림 닫기' }, icon('close')) : '');
   box.classList.add('on');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => box.classList.remove('on'), 4500);
+  if (!error) toastTimer = setTimeout(hide, 4500);
 }
 
 /** 버튼 동작을 감싸 오류를 보여 주고 두 번 눌리지 않게 한다. */
 export const act = (fn) => async (event) => {
   const button = event?.currentTarget;
-  if (button instanceof HTMLButtonElement) button.disabled = true;
-  try { await fn(event); } catch (error) { toast(error.message); }
-  finally { if (button instanceof HTMLButtonElement) button.disabled = false; }
+  const real = button instanceof HTMLButtonElement;
+  if (real) button.disabled = true;
+  const slow = setTimeout(() => { if (real) button.setAttribute('aria-busy', 'true'); }, 400); // 금방 끝나는 일에는 표시하지 않는다
+  try { await fn(event); } catch (error) { toast(error.message, { error: true }); }
+  finally { clearTimeout(slow); if (real) { button.disabled = false; button.removeAttribute('aria-busy'); } }
 };
 
 export function modal(title, content, { wide = false } = {}) {
@@ -64,7 +71,7 @@ export function modal(title, content, { wide = false } = {}) {
 }
 
 export function confirmBox(title, message, label, run) {
-  return modal(title, (close) => h('div.body', h('p', message), h('div.actions', h('button', { onclick: close }, '취소'), h('button.primary', { onclick: act(async () => { await run(); close(); }) }, label))));
+  return modal(title, (close) => h('div.body', h('p', message), h('div.actions', h('button', { onclick: close }, '취소'), h('button.danger', { onclick: act(async () => { await run(); close(); }) }, label))));
 }
 
 /** 보고서에 자주 나오는 마크다운만 그린다: 제목, 목록, 코드, 굵게. */
@@ -94,6 +101,20 @@ function inline(text) {
 }
 
 export const time = (at) => (at ? new Date(at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false }) : '');
+/** 얼마나 오래 하고 있는지. data-since를 단 글자는 저절로 갱신된다. */
+const span = (at) => { const m = Math.floor((Date.now() - new Date(Number(at) || at)) / 60000); return m < 1 ? '방금 시작' : m < 60 ? `${m}분째` : `${Math.floor(m / 60)}시간째`; };
+let ticking;
+export function elapsed(at) {
+  ticking ||= setInterval(() => { for (const node of document.querySelectorAll('[data-since]')) node.textContent = span(node.dataset.since); }, 20000);
+  return h('time', { 'data-since': at }, span(at));
+}
+
+/** 화면을 새로 그려도 키보드로 보고 있던 자리를 지킨다. data-k가 같은 것을 다시 찾는다. */
+export function keepFocus(draw) {
+  const key = document.activeElement?.dataset?.k;
+  draw();
+  if (key && document.activeElement === document.body) document.querySelector(`[data-k="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+}
 export const STATUS = { queued: '대기', running: '진행 중', done: '완료', failed: '실패', cancelled: '취소' };
 export const DEPT_STATUS = { idle: '대기', running: '진행 중', waiting: '지시 기다림', done: '완료', paused: '멈춤' };
 

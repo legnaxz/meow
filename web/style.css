@@ -9,11 +9,11 @@
   --red: #b3362b; --green: #2c6e3f; --yellow: #7d5a08; --blue: #2a5da3; --magenta: #7a469f; --cyan: #17686a; --orange: #a04a10; color-scheme: light; }
 [data-theme=catppuccin] { --paper: #11111b; --bg: #1e1e2e; --soft: #313244; --line: #45475a; --edge: #6c7086; --mute: #a6adc8; --fg: #cdd6f4; --on: #11111b;
   --red: #f38ba8; --green: #a6e3a1; --yellow: #f9e2af; --blue: #89b4fa; --magenta: #cba6f7; --cyan: #94e2d5; --orange: #fab387; --accent: var(--magenta); --pink: #f5c2e7; --lilac: #b4befe; }
-[data-theme=tokyo-night] { --paper: #16161e; --bg: #1a1b26; --soft: #292e42; --line: #3b4261; --edge: #565f89; --mute: #a9b1d6; --fg: #c0caf5; --on: #16161e;
+[data-theme=tokyo-night] { --paper: #16161e; --bg: #1a1b26; --soft: #292e42; --line: #3b4261; --edge: #636d9b; --mute: #a9b1d6; --fg: #c0caf5; --on: #16161e;
   --red: #f7768e; --green: #9ece6a; --yellow: #e0af68; --blue: #7aa2f7; --magenta: #bb9af7; --cyan: #7dcfff; --orange: #ff9e64; --accent: var(--blue); --pink: #f0a8d8; --lilac: #b4b9ff; }
 [data-theme=gruvbox] { --paper: #1d2021; --bg: #282828; --soft: #3c3836; --line: #504945; --edge: #7c6f64; --mute: #bdae93; --fg: #ebdbb2; --on: #1d2021;
   --red: #fc5a46; --green: #b8bb26; --yellow: #fabd2f; --blue: #83a598; --magenta: #d3869b; --cyan: #8ec07c; --orange: #fe8019; --accent: var(--orange); --pink: #e6a9b8; --lilac: #b9a7d6; }
-[data-theme=catppuccin-latte] { --paper: #dce0e8; --bg: #eff1f5; --soft: #e1e4eb; --line: #bcc0cc; --edge: #8c8fa1; --mute: #5c5f77; --fg: #4c4f69; --on: #fff;
+[data-theme=catppuccin-latte] { --paper: #dce0e8; --bg: #eff1f5; --soft: #e1e4eb; --line: #bcc0cc; --edge: #7f8297; --mute: #5c5f77; --fg: #4c4f69; --on: #fff;
   --red: #bd0d33; --green: #28691b; --yellow: #7f500b; --blue: #1a54cc; --magenta: #7a2fdd; --cyan: #0f6165; --orange: #9c3e03; --accent: var(--magenta); --pink: #a3257c; --lilac: #4a57c4; color-scheme: light; }
 [data-theme=paper], [data-theme=catppuccin-latte] { --claude: #b04a2b; --codex: #3f51c9; --agy: #1f7a45; }
 * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
@@ -26,16 +26,20 @@ button { cursor: pointer; white-space: nowrap; touch-action: manipulation; trans
 button:hover { border-color: var(--fg); }
 button:disabled { opacity: .45; cursor: default; }
 button.primary { background: var(--accent); color: var(--on); border-color: var(--accent); font-weight: 600; }
+button.danger { background: var(--red); color: var(--on); border-color: var(--red); font-weight: 600; }
+button[aria-busy]::after { content: ''; display: inline-block; width: 12px; height: 12px; margin-left: 8px; vertical-align: -1px; border: 2px solid; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { rotate: 1turn; } }
 button.icon { border: 0; padding: 6px 10px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 input:not([type=checkbox], [type=radio]), textarea { width: 100%; }
+input, textarea, select { border-color: var(--edge); } /* 글을 쓰거나 고르는 칸은 경계가 배경과 3:1 이상 구별된다 */
 textarea { resize: vertical; display: block; field-sizing: content; }
 input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; flex: none; }
 ::placeholder { color: var(--mute); opacity: 1; }
-h1, h2, h4, h5, p, dl, dd, ol { margin: 0; padding: 0; }
+h1, h2, h3, h4, p, dl, dd, ol { margin: 0; padding: 0; }
 h1 { font-size: var(--t5); line-height: 1.3; font-weight: 650; text-wrap: balance; }
 h2 { font-size: var(--t4); font-weight: 600; }
-h5 { font-size: 14px; font-weight: 700; margin: 20px 0 8px; }
+h3 { font-size: 14px; font-weight: 700; margin: 20px 0 8px; }
 small, .hint { font-size: 13px; color: var(--mute); }
 em { font-style: normal; font-size: 13px; }
 pre { margin: 0; padding: 12px; background: var(--soft); font: 13px/1.6 ui-monospace, Menlo, Pretendard, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; }
@@ -141,50 +145,44 @@ label > select { display: block; margin-top: 6px; font-weight: 400; max-width: 1
 .d-note { font-size: 12px; fill: var(--mute); }
 .d-layer { fill: var(--bg); stroke: var(--fg); stroke-width: 1.3; stroke-linejoin: round; }
 .d-layer.slot { fill: none; stroke-width: .9; stroke-dasharray: 4 3; }
-.edge { fill: none; stroke: var(--tone); stroke-width: 1.5; transition: opacity .2s; }
+/* 끝난 선은 뒤로 물리고, 지금 움직이는 선에만 색을 준다. */
+.edge { fill: none; stroke: var(--edge); stroke-width: 1.5; stroke-linecap: round; transition: opacity .2s; }
 .edge.unused { stroke: var(--line); }
-.edge.queued { stroke-dasharray: 4 4; }
-.edge.after { stroke-width: 1; }
-.edge.direct { stroke-dasharray: 2 4; stroke-linecap: round; }
-.edge.running:not(.after) { stroke-width: 2.5; }
-.edge.running { stroke-dasharray: 10 6; animation: flow .8s linear infinite; }
+.edge.queued { stroke-dasharray: 1 6; stroke-width: 2; }
+.edge.failed { stroke: var(--red); }
+.edge.running { stroke: var(--yellow); stroke-width: 2; stroke-dasharray: 8 8; animation: flow .8s linear infinite; }
 @keyframes flow { to { stroke-dashoffset: -16; } }
 
-.node { position: absolute; display: flex; flex-direction: column; gap: 5px; padding: 10px 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; transition: opacity .2s, border-color .2s; }
-.node .top { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.node .name { flex: 1; min-width: 0; line-height: 1.25; }
-.node .ai { width: 32px; height: 32px; border-radius: 8px; }
-.node .name .hit { display: block; max-width: 100%; }
-.node b, .node .name small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.node b { font-weight: 650; }
+.node { position: absolute; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 9px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; transition: opacity .2s, border-color .2s; }
+.node .ai { width: 32px; height: 32px; border-radius: 9px; }
+.node .name { flex: 1; min-width: 0; line-height: 1.3; }
+.node .hit { display: block; max-width: 100%; }
+.node b, .node small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.node b { font-size: 14px; font-weight: 650; }
 .node small { font-size: var(--t1); }
-.node em { flex: none; align-self: flex-start; display: flex; align-items: center; gap: 6px; font-size: var(--t1); font-weight: 600; line-height: 20px; color: var(--tone); }
-.node em::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--tone); }
-.node.unused em::before { background: none; border: 1px solid var(--edge); }
+.node em { font-size: var(--t1); font-weight: 600; color: var(--tone); }
+.node em + span { margin-left: 6px; }
+.node.tiny { gap: 7px; padding: 0 6px; }
+.node.tiny em + span { display: none; }
+.node.tiny .ai { width: 26px; height: 26px; border-radius: 7px; }
+.node.tiny b { font-size: 13px; }
+.node.tiny:is(.boss, .harness) { padding-left: 10px; }
+.node.tiny:is(.boss, .harness) .ai { display: none; }
 .hit { padding: 0; border: 0; background: none; text-align: left; font: inherit; }
-.hit::after { content: ''; position: absolute; inset: 0; border-radius: 10px; }
+.hit::after { content: ''; position: absolute; inset: 0; border-radius: 12px; }
 .hit:focus-visible { outline: 0; }
 .hit:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -3px; }
-.callout { position: relative; z-index: 1; display: flex; gap: 8px; align-items: baseline; padding: 0; border: 0; background: none; font-size: var(--t2); line-height: 20px; text-align: left; min-width: 0; }
-.callout span, .node .did { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.callout i { flex: none; font-style: normal; font-size: var(--t1); font-weight: 650; color: var(--mute); font-variant-numeric: tabular-nums; }
-.callout:hover span { text-decoration: underline; text-underline-offset: 3px; }
-.node .did { font-size: var(--t2); line-height: 20px; color: var(--mute); }
-.node.tiny .line2 { display: none; }
-.line2 { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
-.ticks { flex: none; display: flex; gap: 2px; }
-.ticks i { width: 7px; height: 4px; border-radius: 2px; background: var(--tone); }
-.ticks .queued, .ticks .cancelled { opacity: .55; }
 .node.lead { border-color: var(--edge); }
-.node.unused { background: none; border-style: dashed; }
+.node.unused:not(.lead) { background: none; border-style: dashed; }
 .node.running, .node.waiting, .node.failed { border-color: var(--tone); }
-.node.running { background: color-mix(in srgb, var(--tone) 6%, var(--bg)); }
+.node.running { background: color-mix(in srgb, var(--tone) 8%, var(--bg)); }
 .node.waiting { background: color-mix(in srgb, var(--tone) 10%, var(--bg)); }
-.node.running::before, .node.waiting::before { content: ''; position: absolute; inset: 0; border-radius: 9px; box-shadow: inset 0 0 0 2px var(--tone); animation: breathe 2.4s ease-in-out infinite alternate; pointer-events: none; }
+.node.running::before, .node.waiting::before { content: ''; position: absolute; inset: 0; border-radius: 11px; box-shadow: inset 0 0 0 2px var(--tone); animation: breathe 2.4s ease-in-out infinite alternate; pointer-events: none; }
 @keyframes breathe { from { opacity: 0; } to { opacity: .8; } }
 .node:hover { border-color: var(--edge); }
 .node.running:hover, .node.waiting:hover, .node.failed:hover { border-color: var(--tone); }
 .node.picked { outline: 2px solid var(--fg); outline-offset: 2px; }
+.idle-label { position: absolute; left: 0; right: 0; text-align: center; font-size: var(--t1); color: var(--mute); }
 /* 하나를 가리키면 그 노드와 이어진 선만 남기고 나머지를 물린다. */
 .graph.focus .node:not(.near), .graph.focus .edge:not(.near) { opacity: .28; }
 
@@ -192,7 +190,7 @@ label > select { display: block; margin-top: 6px; font-weight: 400; max-width: 1
 .plan { display: flex; flex-direction: column; gap: 20px; }
 .plan > .graph { flex: none; }
 .recent h2 { font-size: var(--t3); font-weight: 650; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
-.job { display: grid; grid-template-columns: 22px 104px minmax(0, 1fr) auto 44px; gap: 10px; align-items: center; width: 100%; padding: 6px 4px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; text-align: left; font-size: var(--t2); }
+.job { display: grid; grid-template-columns: 22px 104px minmax(0, 1fr) auto 58px; gap: 10px; align-items: center; width: 100%; padding: 6px 4px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; text-align: left; font-size: var(--t2); }
 .job:hover { background: var(--soft); }
 .job:focus-visible { outline-offset: -2px; }
 .job b, .job > span:not(.ai) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -229,7 +227,7 @@ label > select { display: block; margin-top: 6px; font-weight: 400; max-width: 1
   .recent { flex: 1 1 0; min-height: 168px; display: flex; flex-direction: column; }
   .recent .rows { flex: 1; min-height: 0; overflow: auto; }
   .work > .talk { grid-column: 2; grid-row: 1; overflow: auto; }
-  .work > .composer { grid-column: 2; margin: 0; position: static; box-shadow: none; }
+  .work > .composer { grid-column: 2; margin: 0; position: relative; bottom: auto; box-shadow: none; }
   .talk > .say { min-height: 100%; }
   .say > .rich, .say.long:not(.open) > .rich { max-height: none; mask-image: none; }
   .say > .link { display: none; }
@@ -267,6 +265,9 @@ figcaption { font-size: 13px; color: var(--mute); }
 .composer textarea { border: 0; padding: 8px 6px; max-height: 30vh; }
 .composer:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .composer textarea:focus-visible { outline: 0; }
+.composer kbd { position: absolute; top: 14px; right: 14px; padding: 0 7px; border: 1px solid var(--line); border-radius: 5px; font: 12px/18px ui-monospace, Menlo, monospace; color: var(--mute); pointer-events: none; }
+.composer textarea { padding-right: 36px; }
+.composer:focus-within kbd, .composer:not(:has(textarea:placeholder-shown)) kbd { visibility: hidden; }
 .composer div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .composer .to { display: flex; align-items: center; gap: 8px; margin: 0 auto 0 0; font-size: 13px; font-weight: 400; color: var(--mute); }
 .composer .to select { margin: 0; padding: 6px 10px; font-weight: 600; max-width: 180px; }
@@ -373,6 +374,23 @@ input[type=search]::-webkit-search-cancel-button { display: none; }
 .source { max-height: none; }
 #toast { position: fixed; bottom: 28px; left: 50%; transform: translate(-50%, 20px); border-radius: 10px; background: var(--fg); color: var(--on); padding: 12px 20px; opacity: 0; pointer-events: none; transition: .2s; z-index: 10; max-width: calc(100vw - 32px); }
 #toast.on { opacity: 1; transform: translate(-50%, 0); }
+#toast.error { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 16px; width: max-content; background: var(--bg); color: var(--fg); border: 1px solid var(--red); border-left-width: 4px; }
+#toast.error:not(.on) { visibility: hidden; }
+#toast.error.on { pointer-events: auto; }
+#toast button { background: none; }
+#link { position: fixed; z-index: 9; top: 10px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); padding: 8px 16px; border: 1px solid var(--ask); border-radius: 10px; background: color-mix(in srgb, var(--ask) 14%, var(--bg)); font-weight: 600; font-size: var(--t2); }
+#link:empty { display: none; }
+.offline .edge.running, .offline .live i { animation: none; }
+.offline #main { opacity: .7; }
+.skip { position: fixed; z-index: 30; top: 8px; left: 8px; padding: 8px 16px; border-radius: 8px; background: var(--fg); color: var(--on); }
+.skip:not(:focus) { clip-path: inset(50%); pointer-events: none; }
+#main:focus { outline: 0; }
+/* 나타날 때만 짧게 움직이고, 사라질 때는 바로 사라진다. */
+dialog[open], .panel, .menu, .rail-rest.open { animation: enter .2s cubic-bezier(0, 0, .2, 1); }
+.menu, .rail-rest.open { animation-duration: .15s; }
+dialog[open]::backdrop { animation: fade .2s; }
+@keyframes enter { from { opacity: 0; translate: 0 8px; } }
+@keyframes fade { from { opacity: 0; } }
 
 .strip { display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--line); padding: 8px 0; }
 .strip button { writing-mode: vertical-rl; padding: 14px 0; border: 0; border-radius: 0; background: none; letter-spacing: .08em; color: var(--mute); }
@@ -408,10 +426,10 @@ b[class^=k-], .node b, .chat h2 { color: var(--who, var(--fg)); }
 .entry em, .tab .state, .turn em { color: var(--tone); }
 .tab.waiting .state { font-weight: 650; }
 .d-solid.s-running { fill: var(--yellow); }
-.d-solid.s-done { fill: var(--green); }
+.d-solid.s-done { fill: var(--edge); }
 .d-solid.s-failed { fill: var(--red); }
-.d-solid.s-queued { fill: var(--blue); }
-.d-solid.s-cancelled { fill: var(--mute); }
+.d-solid.s-queued { fill: var(--edge); }
+.d-solid.s-cancelled { fill: var(--edge); }
 .foot .ok::after, .foot .no::after { content: ''; margin-left: auto; width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
 .foot .no::after { background: none; border: 1px solid var(--edge); }
 .tree i { background: var(--yellow); }
@@ -524,13 +542,14 @@ dialog.chat[open] { display: flex; flex-direction: column; }
 }
 /* 손가락으로 누르는 화면 */
 @media (pointer: coarse), (max-width: 720px) {
+  .composer kbd { display: none; }
+  .composer textarea { padding-right: 6px; }
   button, select, input:not([type=checkbox], [type=radio]) { min-height: 44px; }
-  .link, .crumbs button, .callout, .hit { min-height: 0; }
+  .link, .crumbs button, .hit { min-height: 0; }
   button.icon { min-width: 44px; display: grid; place-items: center; }
   button.primary { min-height: 48px; }
   input:not([type=checkbox], [type=radio]), textarea, select { font-size: 16px; }
   .ai { width: 40px; height: 40px; }
-  .node .ai { width: 36px; height: 36px; }
   .ai.small { width: 24px; height: 24px; }
 }
-@media (prefers-reduced-motion: reduce) { button, .node, .edge { transition: none; } .live i, .edge.running { animation: none; } .node.running::before, .node.waiting::before { animation: none; opacity: .8; } #toast { transition: none; } }
+@media (prefers-reduced-motion: reduce) { dialog[open], dialog[open]::backdrop, .panel, .menu, .rail-rest.open { animation: none; } button, .node, .edge { transition: none; } .live i, .edge.running { animation: none; } .node.running::before, .node.waiting::before { animation: none; opacity: .8; } #toast { transition: none; } }

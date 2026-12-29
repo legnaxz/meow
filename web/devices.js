@@ -10,8 +10,8 @@ const KIND = { browser: '휴대폰·브라우저', machine: '컴퓨터' };
 
 /** 왼쪽 아래에 놓는 버튼 두 개. */
 export const deviceButtons = (state) => [
-  h('button', { onclick: openDevices }, state.devices.total ? `기기 ${state.devices.online}/${state.devices.total} 온라인` : '기기 추가'),
-  h('button', { onclick: openData }, '데이터 영역'),
+  h('button', { 'data-k': 'devices', onclick: openDevices }, state.devices.total ? `기기 ${state.devices.online}/${state.devices.total} 온라인` : '기기 추가'),
+  h('button', { 'data-k': 'data', onclick: openData }, '데이터 영역'),
 ];
 
 /** 서버에서 새 소식이 왔을 때 열린 창을 다시 그린다. */
@@ -42,7 +42,7 @@ export function openDevices() {
   show('devices', '기기', () => [
     localOnly(),
     access(),
-    h('h5', '페어링된 기기'),
+    h('h3', '페어링된 기기'),
     h('div.rows',
       h('div.row', dot(true), h('div', h('b', info.me.name), h('small', info.me.owner ? '이 컴퓨터' : 'meow가 켜져 있는 컴퓨터')), h('em.on', '온라인'), info.me.owner && more([['이름 바꾸기', () => rename(info.me)]], info.me.name)),
       info.devices.map((d) => h('div.row', dot(d.online),
@@ -137,10 +137,10 @@ function addMachine() {
     const code = h('input', { required: true, placeholder: 'ABCD-2345', maxLength: 12, spellcheck: false, autocomplete: 'off' });
     return h('div.body',
       h('p', '두 컴퓨터에 모두 meow가 켜져 있어야 합니다. 페어링하면 서로 공유하기로 한 폴더만 읽을 수 있습니다. 지시를 내리거나 파일을 고칠 수는 없습니다.'),
-      h('h5', '코드 입력하기'),
+      h('h3', '코드 입력하기'),
       h('form', { onsubmit: (e) => { e.preventDefault(); const go = e.target.querySelector('button'); go.disabled = true; act(async () => { try { await api('POST', '/api/devices/connect', { url: url.value, code: code.value }); close(); await again(); toast('컴퓨터를 페어링했습니다.'); } finally { go.disabled = false; } })(); } },
         h('label', '다른 컴퓨터의 주소', url), h('label', '다른 컴퓨터에 나온 코드', code), h('div.actions', h('button.primary', '페어링'))),
-      h('h5', '또는 이 컴퓨터에서 코드 만들기'),
+      h('h3', '또는 이 컴퓨터에서 코드 만들기'),
       h('div.actions.start', h('button', { onclick: act(async () => { await invite('machine'); close(); }) }, '코드 만들기')));
   });
 }
@@ -155,11 +155,11 @@ export function openData() {
     return [
       h('p.hint', '여기에 허용한 폴더만 부서에서 고를 수 있습니다. 부서는 읽기만 하며, 점으로 시작하는 숨긴 파일은 보이지 않습니다.'),
       localOnly(),
-      h('section', h('h5', '이 컴퓨터'),
+      h('section', h('h3', '이 컴퓨터'),
         h('div.rows', of('local').map((s) => h('div.row', dot(s.online), h('div', h('b', s.name), h('small.mono', s.path), !s.online && h('small.problem', '폴더를 찾을 수 없습니다.')),
           h('label.check', h('input', { type: 'checkbox', checked: s.shared, disabled: !info.me.owner, onchange: act(async (e) => { await api('POST', `/api/data/${s.key}/share`, { shared: e.target.checked }); }) }), '다른 컴퓨터와 공유'), drop(s)))),
         info.me.owner && h('div.actions.start', h('button', { onclick: () => addFolder() }, '폴더 허용하기'))),
-      h('section', h('h5', '구글 드라이브'),
+      h('section', h('h3', '구글 드라이브'),
         h('p.hint', g.problem ? h('span.problem', g.problem) : g.connected ? `${g.account || '구글 계정'}에 연결되어 있습니다.` : '연결되어 있지 않습니다.'),
         h('div.rows', of('drive').map((s) => h('div.row', dot(s.online), h('div', h('b', s.name)), h(s.online ? 'em.on' : 'em', s.online ? '연결됨' : '끊김'), drop(s)))),
         info.me.owner && h('div.actions.start',
@@ -167,7 +167,7 @@ export function openData() {
           h('button', { onclick: () => connectGoogle() }, g.connected ? '다른 계정으로 연결' : '구글 계정 연결'),
           (g.connected || g.problem) && h('button', { onclick: act(async () => { await api('POST', '/api/google/disconnect'); await again(); }) }, '연결 끊기')),
         info.me.owner && g.folders.length > 0 && h('p.hint', '구글 드라이브 앱이 깔려 있어 로그인 없이도 고를 수 있습니다. 이때 구글 문서와 시트의 내용은 읽지 못합니다. ', g.folders.map((f) => h('button.link', { onclick: () => addFolder(f.path) }, `${f.account} 폴더에서 고르기`)))),
-      h('section', h('h5', '페어링된 컴퓨터'),
+      h('section', h('h3', '페어링된 컴퓨터'),
         !machines.length && h('p.hint', '페어링된 컴퓨터가 없습니다. 기기 창에서 컴퓨터를 추가하면 그 컴퓨터가 공유한 폴더가 여기에 나옵니다.'),
         h('div.rows', machines.map((d) => h('div.row', dot(d.online), h('div', h('b', d.name), h('small', d.shares.length ? d.shares.map((s) => s.name).join(', ') : '공유한 폴더가 없습니다. 그 컴퓨터의 데이터 영역에서 공유를 켜 주세요.')), h(d.online ? 'em.on' : 'em', d.online ? '온라인' : '오프라인'))))),
     ];
