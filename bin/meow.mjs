@@ -62,6 +62,22 @@ const commands = {
     opener.on('error', () => {});
     opener.unref();
   },
+  /** 다른 기기를 붙일 코드. 컴퓨터끼리 이을 때는 meow pair computer */
+  async pair() {
+    await start();
+    const ask = async (method, route, body) => {
+      const res = await fetch(`${base}${route}`, { method, headers: { authorization: `Bearer ${config.token}`, 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      return data;
+    };
+    const kind = process.argv[3] === 'computer' ? 'machine' : 'browser';
+    const { access } = await ask('GET', '/api/devices?fresh=1');
+    const made = await ask('POST', '/api/devices/code', { kind });
+    console.log(`페어링 코드: ${made.code} (10분 동안, 기기 하나)`);
+    if (access.url) console.log(`주소: ${access.url}${kind === 'browser' ? '/pair.html' : ''}`);
+    else console.log(`다른 기기의 접속이 닫혀 있습니다. ${base} 의 기기 창에서 접속을 열어 주세요.`);
+  },
   /** herdr 탭 안에 띄우는 상황판. 끄려면 Ctrl+C. */
   async watch() {
     const label = { idle: '대기', running: '진행 중', waiting: '지시 기다림', done: '완료', paused: '멈춤' };
@@ -84,7 +100,7 @@ const commands = {
 
 const command = commands[process.argv[2] || 'open'];
 if (!command) {
-  console.error('사용법: meow [open|start|stop|status|run]');
+  console.error('사용법: meow [open|start|stop|status|run|pair]');
   process.exit(1);
 }
 await command();

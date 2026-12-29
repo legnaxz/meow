@@ -14,11 +14,12 @@ const LIVE = new Set(['queued', 'running']);
  * 상태가 바뀔 때마다 pump()가 다음에 할 일을 정한다.
  */
 export class Orchestrator {
-  constructor({ store, engines, emit, skillsFor = listSkills }) {
+  constructor({ store, engines, emit, skillsFor = listSkills, dataFor = () => null }) {
     this.store = store;
     this.engines = engines;
     this.emit = emit;
     this.skillsFor = skillsFor;
+    this.dataFor = dataFor;
     this.running = new Map(); // 부서와 팀원 → { handle, why }. 팀원 번호는 부서마다 같을 수 있다.
     this.frozen = new Set(); // 보관하는 중이라 새 일을 시작하지 않는 부서
     for (const dept of store.depts.values()) this.recover(dept);
@@ -286,9 +287,10 @@ export class Orchestrator {
       this.touch(dept);
       try {
         if (!fs.existsSync(cwd)) throw new Error(`작업 폴더가 없습니다: ${cwd}`);
+        const data = this.dataFor(dept, role);
         slot.handle = this.engines.run({
-          dept, role, cwd, text: body, skills: this.skillsFor(cwd),
-          buildSystem: (skillNotes) => systemPrompt({ company, dept, role, ...skillNotes }),
+          dept, role, cwd, text: body, dataServer: data?.server, sources: data?.sources, skills: this.skillsFor(cwd),
+          buildSystem: (skillNotes) => systemPrompt({ company, dept, role, sources: data?.sources, ...skillNotes }),
           onEvent: (event) => this.onEvent(dept, role, prompts, { base, cwd }, event, slot),
         });
       } catch (error) {

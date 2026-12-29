@@ -1,10 +1,13 @@
 import { openArchive, openArchives } from './archive.js';
 import { askCard } from './ask.js';
 import { openChat } from './chat.js';
+import { dataPanel } from './data.js';
+import { deviceButtons, devicesChanged } from './devices.js';
 import { act, api, confirmBox, DEPT_STATUS, h, icon, menu, modal, rich, STATUS, time, toast } from './dom.js';
 import { exploded } from './draw.js';
 import { fileTree } from './files.js';
 import { folderField } from './folders.js';
+import { gitPanel } from './git.js';
 import { renderGraph } from './graph.js';
 import { mark } from './marks.js';
 import { openCompany, openWizard, roleControls, ruleEditor, skillPicker } from './wizard.js';
@@ -16,7 +19,7 @@ let dept = null;
 let view = null; // 현재 부서 화면의 고정 요소들
 let knownTabs = null;
 
-const PANELS = { flow: '흐름', session: '세션', harness: '하네스', skill: '스킬', output: '산출물' };
+const PANELS = { flow: '흐름', session: '세션', harness: '하네스', skill: '스킬', output: '산출물', data: '데이터', git: 'GitHub' };
 const THEMES = { auto: '흑백 (기기 설정 따름)', ink: '흑백 어둡게', paper: '흑백 밝게', catppuccin: 'Catppuccin', 'tokyo-night': 'Tokyo Night', gruvbox: 'Gruvbox', 'catppuccin-latte': 'Catppuccin Latte (밝게)' };
 const APPLY = {
   next: ['다음 턴부터', '하던 일은 그대로 끝내고, 세션을 유지한 채 다음 프롬프트부터 새 하네스를 씁니다.'],
@@ -36,6 +39,7 @@ async function loadState() {
   drawRail();
   drawTabs();
   noticeNewTabs();
+  devicesChanged();
   const asking = state.companies.flatMap((c) => c.depts).filter((d) => d.asking).length;
   document.title = asking ? `(${asking}) 답 필요 · Meow` : 'Meow';
 }
@@ -88,6 +92,7 @@ function drawRail() {
     h('button.new', { onclick: () => openCompany({ herdr: state.herdr.connected, done: pickCompany }) }, '새 회사'),
     state.archives.length > 0 && h('button.new.box', { onclick: () => openArchives({ state, done: goTo }) }, `보관함 ${state.archives.length}`) || '',
     h('div.foot',
+      deviceButtons(state),
       h(`small.${state.herdr.connected ? 'ok' : 'no'}`, state.herdr.connected ? 'herdr 연결됨' : 'herdr 연결 안 됨'),
       state.engines.map((e) => h(`small.${e.ok ? 'ok' : 'no'}`, { title: e.problem || e.version || '' }, mark(e.id, true), `${e.label} ${e.ok ? '사용 가능' : e.problem ? '업데이트 필요' : '없음'}`)),
       h('button', { onclick: act(async () => { await api('POST', '/api/engines'); toast('CLI와 모델 목록을 다시 읽었습니다.'); }) }, 'CLI 다시 찾기'),
@@ -280,7 +285,7 @@ function drawPanel() {
   const top = view.panel.dataset.panel === ui.panel ? view.panel.scrollTop : 0;
   view.panelHead.replaceChildren(h('b', PANELS[ui.panel]), ui.panel === 'session' && ui.selected?.node ? h('button', { onclick: () => { ui.selected = null; drawMain(); } }, '모든 세션 보기') : '', h('button.icon', { 'aria-label': '패널 숨기기', onclick: () => showPanel(null) }, icon('close')));
   view.panel.dataset.panel = ui.panel;
-  view.panel.replaceChildren(...[{ flow, session, harness, skill, output }[ui.panel]()].flat().filter(Boolean));
+  view.panel.replaceChildren(...[{ flow, session, harness, skill, output, data: () => dataPanel(dept, state), git: () => gitPanel(dept) }[ui.panel]()].flat().filter(Boolean));
   view.panel.scrollTop = top;
 }
 

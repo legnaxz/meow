@@ -6,6 +6,9 @@ import { spawn, execFile } from 'node:child_process';
 import { claudeSkillSetup, pathSkillSetup } from './skills.mjs';
 import { BROWSER, READ_TOOL, browserServer, canBrowse, parseProfiles } from './aside.mjs';
 
+const DATA = 'meow_data';
+const DATA_TOOLS = `mcp__${DATA}`;
+
 const WEB_TOOLS = ['WebSearch', 'WebFetch'];
 
 export class Engines {
@@ -49,18 +52,18 @@ export class Engines {
   }
 
   /** 턴 하나를 실행한다. onEvent는 session, activity, file 이벤트를 받는다. */
-  run({ dept, role, cwd, text, skills, buildSystem, onEvent }) {
+  run({ dept, role, cwd, text, skills, buildSystem, dataServer, sources, onEvent }) {
     const engine = this.found[role.engine];
     if (!engine?.ok) {
       const label = ENGINES[role.engine]?.label || role.engine;
       return { stop() {}, done: Promise.resolve({ ok: false, error: engine?.problem || `${label} CLI를 찾지 못했습니다. 설치하고 로그인한 뒤 서버를 다시 시작해 주세요.` }) };
     }
-    const plan = ENGINES[role.engine].plan({ dept, role, cwd, text, skills, buildSystem, help: engine.help, asideBin: this.aside.bin, pluginDir: path.join(this.stateDir, 'plugins', dept.id, role.id) });
+    const plan = ENGINES[role.engine].plan({ dept, role, cwd, text, skills, buildSystem, dataServer, sources, help: engine.help, asideBin: this.aside.bin, pluginDir: path.join(this.stateDir, 'plugins', dept.id, role.id) });
     return launch(engine.bin, plan, cwd, this.env, onEvent);
   }
 }
 
-export function claudePlan({ dept, role, text, skills, buildSystem, help, pluginDir, asideBin }) {
+export function claudePlan({ dept, role, text, skills, buildSystem, help, pluginDir, asideBin, dataServer }) {
   const setup = claudeSkillSetup(skills, dept.harness.skills, pluginDir);
   const args = ['-p', '--output-format', 'stream-json', '--verbose'];
   // 새 세션 번호는 직접 정한다. 환경에 다른 세션 정보가 남아 있어도 팀원끼리 섞이지 않는다.
@@ -75,10 +78,10 @@ export function claudePlan({ dept, role, text, skills, buildSystem, help, plugin
   args.push('--settings', JSON.stringify({ ...speed, skillOverrides: setup.overrides, permissions: { deny: setup.deny } }));
   if (setup.pluginDir) args.push('--plugin-dir', setup.pluginDir);
   const own = ['Skill', ...WEB_TOOLS];
-  if (canBrowse(role)) {
-    own.push(READ_TOOL);
-    args.push('--mcp-config', JSON.stringify({ mcpServers: { [BROWSER]: browserServer(role, asideBin) } }));
-  }
+  const servers = {};
+  if (canBrowse(role)) { own.push(READ_TOOL); servers[BROWSER] = browserServer(role, asideBin); }
+  if (dataServer) { own.push(DATA_TOOLS); servers[DATA] = dataServer; }
+  if (Object.keys(servers).length) args.push('--mcp-config', JSON.stringify({ mcpServers: servers }));
   if (role.perm === 'read') {
     args.push('--tools', ['Read', 'Grep', 'Glob', 'Skill', ...WEB_TOOLS].join(','), '--allowedTools', own.join(','));
   } else {
@@ -89,7 +92,7 @@ export function claudePlan({ dept, role, text, skills, buildSystem, help, plugin
   return { args, input: text, parse: parseClaude };
 }
 
-export function codexPlan({ dept, role, cwd, text, skills, buildSystem, asideBin }) {
+export function codexPlan({ dept, role, cwd, text, skills, buildSystem, asideBin, dataServer }) {
   const setup = pathSkillSetup('codex', skills, dept.harness.skills);
   const sandbox = role.perm === 'read' ? 'read-only' : 'workspace-write';
   const args = ['exec'];
@@ -97,9 +100,8 @@ export function codexPlan({ dept, role, cwd, text, skills, buildSystem, asideBin
   args.push('--json', '--skip-git-repo-check', '-c', `sandbox_mode="${sandbox}"`, '-c', 'approval_policy="never"');
   if (role.perm === 'exec') args.push('-c', 'sandbox_workspace_write.network_access=true');
   if (role.kind === 'researcher') args.push('-c', 'web_search="live"');
-  if (canBrowse(role)) {
-    const { command, args: rest } = browserServer(role, asideBin);
-    args.push('-c', `mcp_servers.${BROWSER}={command=${JSON.stringify(command)},args=${JSON.stringify(rest)},tool_timeout_sec=120,default_tools_approval_mode="approve"}`);
+  for (const [name, server] of [[BROWSER, canBrowse(role) && browserServer(role, asideBin)], [DATA, dataServer]]) {
+    if (server) args.push('-c', `mcp_servers.${name}={command=${JSON.stringify(server.command)},args=${JSON.stringify(server.args)},tool_timeout_sec=150,default_tools_approval_mode="approve"}`);
   }
   if (setup.blocked.length) args.push('-c', `skills.config=[${setup.blocked.map((s) => `{path=${JSON.stringify(path.join(s.path, 'SKILL.md'))},enabled=false}`).join(',')}]`);
   if (role.model) args.push('-m', role.model);
@@ -111,7 +113,7 @@ export function codexPlan({ dept, role, cwd, text, skills, buildSystem, asideBin
 }
 
 /** agy: 지시는 표준 입력의 stream-json으로 보낸다. 명령줄 길이 제한이 없고 프로세스 목록에도 남지 않는다. */
-export function agyPlan({ dept, role, cwd, text, skills, buildSystem, home = os.homedir() }) {
+export function agyPlan({ dept, role, cwd, text, skills, buildSystem, sources = [], home = os.homedir() }) {
   const setup = pathSkillSetup('agy', skills, dept.harness.skills);
   // --settings의 permissions는 사용자가 저장한 전역 규칙을 통째로 대신하므로, 막아 둔 규칙은 옮겨 담는다.
   const saved = readAgyPermissions(home);
@@ -120,6 +122,7 @@ export function agyPlan({ dept, role, cwd, text, skills, buildSystem, home = os.
   if (role.perm === 'read') settings.agentMode = '';
   if (role.perm === 'edit') permissions.deny.push('command(*)');
   if (role.kind === 'researcher') permissions.allow.push('read_url(*)');
+  for (const s of sources) if (s.type === 'local') permissions.allow.push(`read_file(${s.path})`);
   const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands', '--add-dir', cwd];
   if (role.perm !== 'read') args.push('--mode', 'accept-edits');
   if (role.sessionId) args.push('--conversation', role.sessionId);
@@ -260,8 +263,8 @@ export function parseClaude(event, state, onEvent) {
       }
       if (block.type === 'tool_use') {
         const i = block.input || {};
-        const detail = i.command || i.file_path || i.notebook_path || i.pattern || i.skill || i.url || i.query || i.description || '';
-        onEvent({ type: 'activity', kind: block.name === 'Skill' ? 'used-skill' : 'tool', text: `${block.name === READ_TOOL ? '브라우저' : block.name} ${detail}`.trim() });
+        const detail = i.command || i.file_path || i.notebook_path || i.pattern || i.skill || i.url || i.query || i.path || i.description || '';
+        onEvent({ type: 'activity', kind: block.name === 'Skill' ? 'used-skill' : 'tool', text: `${block.name === READ_TOOL ? '브라우저' : block.name.startsWith(DATA_TOOLS) ? '자료' : block.name} ${detail}`.trim() });
         if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(block.name)) onEvent({ type: 'file', path: i.file_path || i.notebook_path });
       }
     }
@@ -282,7 +285,7 @@ export function parseCodex(event, state, onEvent) {
       onEvent({ type: 'activity', kind: 'text', text: item.text });
     }
     if (item.type === 'command_execution' && !ended) onEvent({ type: 'activity', kind: 'tool', text: `명령 ${item.command}` });
-    if (item.type === 'mcp_tool_call' && !ended) onEvent({ type: 'activity', kind: 'tool', text: `${item.server === BROWSER ? '브라우저' : item.tool} ${item.arguments?.url || ''}`.trim() });
+    if (item.type === 'mcp_tool_call' && !ended) onEvent({ type: 'activity', kind: 'tool', text: `${item.server === BROWSER ? '브라우저' : item.server === DATA ? '자료' : item.tool} ${item.arguments?.url || item.arguments?.path || item.arguments?.query || ''}`.trim() });
     if (item.type === 'web_search' && ended) onEvent({ type: 'activity', kind: 'tool', text: `검색 ${item.query || ''}` });
     if (item.type === 'file_change' && ended) {
       for (const change of item.changes || []) {

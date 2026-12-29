@@ -1,0 +1,64 @@
+/* 기기, 데이터 영역, GitHub. 색은 style.css의 테마 변수만 쓴다. */
+.connect section + section { margin-top: 24px; }
+.connect h5 { margin-top: 20px; }
+.connect > .hint + .access { margin-top: 12px; }
+.connect .line > span { flex: none; display: flex; align-items: center; }
+.connect .actions.start { justify-content: flex-start; margin-top: 10px; }
+.connect .actions.start:empty { display: none; }
+.connect small { display: block; overflow-wrap: anywhere; }
+.connect a { color: var(--blue); }
+.problem, .connect small.problem { color: var(--red); }
+.access { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; padding: 14px 16px; background: var(--soft); border-radius: 8px; }
+.access > div { flex: 1 1 300px; min-width: 0; }
+.access a { overflow-wrap: anywhere; }
+.rows .row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.rows .row > div { flex: 1; min-width: 0; }
+.rows .row > div > b { display: block; overflow-wrap: anywhere; }
+.rows .row em { flex: none; color: var(--mute); }
+.rows .row em.on { color: var(--green); }
+.rows .row .check { flex: none; font-weight: 400; font-size: 14px; }
+.dot { flex: none; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--edge); }
+.dot.on { background: var(--green); border-color: var(--green); }
+.invite { display: flex; flex-wrap: wrap; gap: 20px; }
+.invite > div { flex: 1 1 260px; min-width: 0; }
+.invite dl { margin: 14px 0; grid-template-columns: 60px 1fr; }
+.invite dd { overflow-wrap: anywhere; }
+.invite .code { font: 700 24px/1.4 ui-monospace, Menlo, monospace; letter-spacing: .06em; }
+.invite .hint { margin-top: 8px; }
+/* QR은 어느 테마에서나 흰 바탕에 검은 칸이어야 잘 읽힌다. */
+.qr { flex: none; width: 200px; height: 200px; margin: 0 auto; background: #fff; border-radius: 8px; shape-rendering: crispEdges; }
+.qr path { fill: #000; }
+.guide ol { display: grid; gap: 8px; margin: 14px 0 20px; padding-left: 22px; }
+.guide a { color: var(--blue); }
+.source-pick { display: flex; gap: 12px; align-items: flex-start; margin: 0; padding: 10px 0; border-bottom: 1px solid var(--line); font-weight: 400; cursor: pointer; }
+.source-pick input { margin-top: 4px; }
+.source-pick span { min-width: 0; }
+.source-pick b { font-weight: 600; }
+.connect .toggle { margin: 20px 0 10px; }
+.graphlog { list-style: none; margin: 8px 0 12px; padding: 0; }
+.graphlog li { display: flex; gap: 10px; height: 46px; align-items: center; }
+.graphlog svg { flex: none; }
+.graphlog li > div { flex: 1; min-width: 0; }
+.graphlog p { display: flex; gap: 6px; align-items: center; white-space: nowrap; font-size: 14px; line-height: 1.4; }
+.graphlog p > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.graphlog small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.ref { flex: 0 1 auto; max-width: 32%; overflow: hidden; text-overflow: ellipsis; padding: 0 6px; border: 1px solid var(--edge); border-radius: 4px; font-size: 11px; line-height: 17px; }
+.ref.head { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.ref.tag { border-style: dashed; }
+.lane { fill: none; stroke: currentColor; stroke-width: 1.8; }
+.spot { fill: currentColor; }
+.spot.merge { fill: var(--bg); stroke: currentColor; stroke-width: 1.8; }
+.l0 { color: var(--blue); } .l1 { color: var(--green); } .l2 { color: var(--orange); } .l3 { color: var(--magenta); } .l4 { color: var(--cyan); } .l5 { color: var(--yellow); }
+body.pairing { display: block; overflow: auto; }
+.pairing main { max-width: 440px; margin: 0 auto; padding: 12vh 20px 40px; display: grid; gap: 20px; }
+.pairing input { font-size: 17px; padding: 12px 14px; }
+.pairing #code { font-family: ui-monospace, Menlo, monospace; letter-spacing: .08em; text-transform: uppercase; }
+.pairing #code::placeholder { letter-spacing: .08em; }
+.pairing #go { width: 100%; padding: 13px; margin-top: 4px; }
+.pairing .problem:empty { display: none; }
+.pairing .problem { margin-bottom: 12px; }
+@media (max-width: 560px) {
+  .rows .row:has(.check) { flex-wrap: wrap; }
+  .rows .row:has(.check) > div { flex-basis: 60%; }
+  .rows .row .check { order: 5; flex-basis: 100%; padding-left: 21px; }
+}

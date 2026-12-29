@@ -12,6 +12,7 @@ export function loadConfig(env = process.env) {
     stateDir,
     host: env.MEOW_HOST || '127.0.0.1',
     port: Number(env.MEOW_PORT || 4777),
+    publicUrl: env.MEOW_PUBLIC_URL ? new URL(env.MEOW_PUBLIC_URL).origin : null,
     allowedHosts: (env.MEOW_ALLOWED_HOSTS || '').split(',').map((s) => s.trim()).filter(Boolean),
     herdrSocket: env.HERDR_SOCKET_PATH || path.join(os.homedir(), '.config', 'herdr', 'herdr.sock'),
     token: loadToken(stateDir),

@@ -1,0 +1,165 @@
+import crypto from 'node:crypto';
+import path from 'node:path';
+import { MAX_FILE } from './data.mjs';
+import { readJson, writeJson } from './store.mjs';
+
+const SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
+const FOLDER = 'application/vnd.google-apps.folder';
+const NATIVE = 'application/vnd.google-apps.';
+const OFFICE = 'application/vnd.openxmlformats-officedocument.';
+/** 구글 문서는 파일이 아니라서 바꿔서 받는다. text는 읽을 때, file은 복사할 때. */
+const EXPORTS = {
+  document: { text: ['text/markdown', '.md'], file: [`${OFFICE}wordprocessingml.document`, '.docx'] },
+  spreadsheet: { text: ['text/csv', '.csv'], file: [`${OFFICE}spreadsheetml.sheet`, '.xlsx'] },
+  presentation: { text: ['text/plain', '.txt'], file: [`${OFFICE}presentationml.presentation`, '.pptx'] },
+  drawing: { text: ['image/png', '.png'], file: ['image/png', '.png'] },
+};
+
+/** 구글 드라이브 읽기. 사용자가 만든 데스크톱 앱용 OAuth 클라이언트로 이 컴퓨터에서 직접 로그인한다. */
+export class Google {
+  constructor({ stateDir, urls = {}, fetch: get = fetch }) {
+    this.file = path.join(stateDir, 'google.json');
+    this.urls = { auth: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', revoke: 'https://oauth2.googleapis.com/revoke', api: 'https://www.googleapis.com/drive/v3/', ...urls };
+    this.fetch = get;
+    this.saved = readJson(this.file, {});
+    this.access = null;
+    this.waiting = null;
+    this.cache = new Map();
+  }
+
+  get connected() { return Boolean(this.saved.refresh) && !this.saved.problem; }
+  view() { return { connected: this.connected, account: this.saved.account || null, problem: this.saved.problem || null, client: Boolean(this.saved.clientId) }; }
+  save() { writeJson(this.file, this.saved); }
+
+  /** 구글 로그인 화면의 주소를 만든다. 돌아올 때 state가 맞아야 받는다. */
+  begin({ clientId, clientSecret }, redirect) {
+    if (clientId) {
+      if (!/^[\w.-]+\.apps\.googleusercontent\.com$/.test(clientId.trim())) throw new Error('클라이언트 ID는 .apps.googleusercontent.com으로 끝나야 합니다.');
+      this.saved = { ...this.saved, clientId: clientId.trim(), clientSecret: String(clientSecret || '').trim() };
+      this.save();
+    }
+    if (!this.saved.clientId) throw new Error('클라이언트 ID를 적어 주세요.');
+    const verifier = crypto.randomBytes(48).toString('base64url');
+    this.waiting = { state: crypto.randomBytes(24).toString('hex'), verifier, redirect, until: Date.now() + 10 * 60_000 };
+    return `${this.urls.auth}?${new URLSearchParams({
+      client_id: this.saved.clientId, redirect_uri: redirect, response_type: 'code', scope: SCOPE, access_type: 'offline', prompt: 'consent',
+      state: this.waiting.state, code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
+    })}`;
+  }
+
+  async finish(query) {
+    const w = this.waiting;
+    if (!w || w.until < Date.now() || query.get('state') !== w.state) throw new Error('로그인 요청이 만료되었습니다. meow에서 다시 연결해 주세요.');
+    this.waiting = null;
+    if (query.get('error') || !query.get('code')) throw new Error('구글에서 허용하지 않아 연결하지 않았습니다.');
+    const made = await this.token({ grant_type: 'authorization_code', code: query.get('code'), redirect_uri: w.redirect, code_verifier: w.verifier });
+    if (!made.refresh_token) throw new Error('구글이 계속 쓸 수 있는 토큰을 주지 않았습니다. 다시 연결해 주세요.');
+    if (made.scope && !made.scope.split(' ').includes(SCOPE)) throw new Error('드라이브 읽기를 허용해야 연결할 수 있습니다.');
+    this.saved = { ...this.saved, refresh: made.refresh_token, problem: undefined };
+    this.access = { token: made.access_token, until: Date.now() + (made.expires_in - 60) * 1000 };
+    this.cache.clear();
+    this.save();
+    this.saved.account = (await this.get('about', { fields: 'user(emailAddress)' })).user?.emailAddress || null;
+    this.save();
+  }
+
+  async disconnect() {
+    const { refresh } = this.saved;
+    this.saved = { clientId: this.saved.clientId, clientSecret: this.saved.clientSecret };
+    this.access = null;
+    this.cache.clear();
+    this.save();
+    if (refresh) await this.fetch(this.urls.revoke, { method: 'POST', body: new URLSearchParams({ token: refresh }), signal: AbortSignal.timeout(8000) }).catch(() => {});
+  }
+
+  async token(fields) {
+    const { clientId, clientSecret } = this.saved;
+    const res = await this.fetch(this.urls.token, { method: 'POST', body: new URLSearchParams({ client_id: clientId, ...(clientSecret ? { client_secret: clientSecret } : {}), ...fields }), signal: AbortSignal.timeout(15000) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(`구글 로그인에 실패했습니다: ${data.error_description || data.error || res.status}`), { code: data.error });
+    return data;
+  }
+
+  async bearer() {
+    if (!this.saved.refresh) throw new Error('구글 드라이브가 연결되어 있지 않습니다.');
+    if (this.access?.until > Date.now()) return this.access.token;
+    try {
+      const made = await this.token({ grant_type: 'refresh_token', refresh_token: this.saved.refresh });
+      this.access = { token: made.access_token, until: Date.now() + (made.expires_in - 60) * 1000 };
+    } catch (error) {
+      if (error.code !== 'invalid_grant') throw error;
+      this.saved.problem = '구글 로그인이 만료되었습니다. 다시 연결해 주세요.';
+      this.save();
+      throw new Error(this.saved.problem);
+    }
+    return this.access.token;
+  }
+
+  async get(route, query, raw = false) {
+    const res = await this.fetch(`${this.urls.api}${route}?${new URLSearchParams(query)}`, { headers: { authorization: `Bearer ${await this.bearer()}` }, signal: AbortSignal.timeout(raw ? 120000 : 20000) });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(`구글 드라이브가 거절했습니다: ${data.error?.message || res.status}`);
+    }
+    if (!raw) return res.json();
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of res.body) { size += chunk.length; if (size > MAX_FILE) throw new Error('파일이 너무 큽니다.'); chunks.push(chunk); }
+    return Buffer.concat(chunks);
+  }
+
+  /** 폴더 하나의 자식. 바로 가기는 허용한 폴더 밖으로 나갈 수 있어 뺀다. */
+  async children(id, only = '') {
+    const key = `${id} ${only}`;
+    const hit = this.cache.get(key);
+    if (hit?.until > Date.now()) return hit.files;
+    const files = [];
+    let pageToken;
+    do {
+      const page = await this.get('files', { q: `'${id}' in parents and trashed = false${only}`, fields: 'nextPageToken,files(id,name,mimeType,size)', orderBy: 'folder,name', pageSize: '500', supportsAllDrives: 'true', includeItemsFromAllDrives: 'true', ...(pageToken ? { pageToken } : {}) });
+      files.push(...page.files);
+      pageToken = page.nextPageToken;
+    } while (pageToken && files.length < 2000);
+    const used = new Set();
+    const named = files.filter((f) => f.mimeType !== `${NATIVE}shortcut`).map((f) => {
+      const base = f.name.replace(/[/\\\u0000-\u001f]/g, '_');
+      let name = base;
+      for (let n = 2; used.has(name); n++) name = `${base} (${n})`; // 드라이브는 같은 이름을 여러 개 둘 수 있다
+      used.add(name);
+      return { id: f.id, name, mimeType: f.mimeType, folder: f.mimeType === FOLDER, size: Number(f.size) || 0 };
+    }).filter((f) => f.name && !f.name.startsWith('.'));
+    if (this.cache.size > 500) this.cache.clear();
+    this.cache.set(key, { until: Date.now() + 60_000, files: named });
+    return named;
+  }
+
+  async folders(id = 'root') { return (await this.children(id, ` and mimeType = '${FOLDER}'`)).map(({ id: at, name }) => ({ id: at, name })); }
+
+  /** 이름을 한 단계씩 따라간다. 그래서 허용한 폴더 밖의 파일은 가리킬 수 없다. */
+  async walk(root, at) {
+    let here = { id: root, folder: true };
+    for (const name of at) {
+      const next = here.folder && (await this.children(here.id)).find((f) => f.name === name || f.name.normalize('NFC') === name.normalize('NFC'));
+      if (!next) throw new Error('파일이나 폴더가 없습니다.');
+      here = next;
+    }
+    return here;
+  }
+
+  async list(root, at) {
+    const dir = await this.walk(root, at);
+    if (!dir.folder) throw new Error('폴더가 아닙니다.');
+    const all = await this.children(dir.id);
+    return { entries: all.slice(0, 1000).map(({ name, folder, size }) => ({ name, folder, size })), cut: all.length > 1000 };
+  }
+
+  async read(root, at, how = 'file') {
+    const file = await this.walk(root, at);
+    if (file.folder) throw new Error('파일이 아닙니다.');
+    if (!file.mimeType.startsWith(NATIVE)) return { bytes: await this.get(`files/${file.id}`, { alt: 'media', supportsAllDrives: 'true' }, true), name: file.name };
+    const as = EXPORTS[file.mimeType.slice(NATIVE.length)]?.[how];
+    if (!as) throw new Error('이 종류의 구글 문서는 읽을 수 없습니다.');
+    return { bytes: await this.get(`files/${file.id}/export`, { mimeType: as[0] }, true), name: file.name + as[1] };
+  }
+
+}
