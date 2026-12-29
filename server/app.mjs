@@ -36,7 +36,7 @@ export async function startApp(overrides = {}) {
   const broadcast = (message) => { for (const res of clients) res.write(`data: ${JSON.stringify(message)}\n\n`); };
   const changed = () => broadcast({ type: 'state' });
   const devices = new Devices({ stateDir: config.stateDir, onChange: changed });
-  const google = new Google({ stateDir: config.stateDir, urls: config.googleUrls });
+  const google = new Google({ stateDir: config.stateDir, urls: config.googleUrls, ...config.google });
   const data = new Data({ stateDir: config.stateDir, devices, google });
   const tailnet = config.tailnet || new Tailnet({ PATH: engines.env?.PATH, publicUrl: config.publicUrl });
   const git = new Git(engines.env || process.env);

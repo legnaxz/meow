@@ -1,5 +1,5 @@
 import { act, api, h, toast } from './dom.js';
-import { addFolder, openData, openDevices, pickDrive } from './devices.js';
+import { addFolder, connectGoogle, openDevices, pickDrive } from './devices.js';
 
 let panel = null; // 한 부서의 화면을 계속 쓴다. 새 소식마다 다시 만들면 고르던 자리가 사라진다.
 
@@ -32,7 +32,7 @@ function build(id) {
     };
     list.replaceChildren(
       group('local', '이 컴퓨터', '허용한 폴더가 없습니다.', info.me.owner && h('button', { onclick: () => addFolder(me.dept.cwd, add) }, '폴더 추가')),
-      group('drive', '구글 드라이브', info.google.connected ? '허용한 폴더가 없습니다.' : '구글 드라이브가 연결되어 있지 않습니다.', info.me.owner && h('button', { onclick: () => (info.google.connected ? pickDrive(add) : openData()) }, info.google.connected ? '드라이브 폴더 추가' : '연결하기')),
+      group('drive', '구글 드라이브', info.google.connected ? '허용한 폴더가 없습니다.' : '구글 드라이브가 연결되어 있지 않습니다.', info.me.owner && h('button', { onclick: () => (info.google.connected ? pickDrive(add) : connectGoogle(info.google, add, me.load)) }, info.google.connected ? '드라이브 폴더 추가' : '구글 연결하기')),
       group('device', '페어링된 컴퓨터', '다른 컴퓨터가 공유한 폴더가 없습니다.', h('button', { onclick: openDevices }, '기기 보기')));
   };
   return me;

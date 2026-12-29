@@ -1,4 +1,7 @@
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { MAX_FILE } from './data.mjs';
 import { readJson, writeJson } from './store.mjs';
@@ -17,7 +20,8 @@ const EXPORTS = {
 
 /** 구글 드라이브 읽기. 사용자가 구글 개인 모드에서 만든 데스크톱 앱용 OAuth 클라이언트로 이 컴퓨터에서 직접 로그인한다. */
 export class Google {
-  constructor({ stateDir, urls = {}, fetch: get = fetch }) {
+  constructor({ stateDir, urls = {}, fetch: get = fetch, downloads = path.join(os.homedir(), 'Downloads'), openUrl = openBrowser }) {
+    Object.assign(this, { downloads, openUrl, link: { state: 'idle' } });
     this.file = path.join(stateDir, 'google.json');
     this.urls = { auth: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', revoke: 'https://oauth2.googleapis.com/revoke', api: 'https://www.googleapis.com/drive/v3/', ...urls };
     this.fetch = get;
@@ -31,6 +35,28 @@ export class Google {
   view() { return { connected: this.connected, account: this.saved.account || null, problem: this.saved.problem || null, client: Boolean(this.saved.clientId) }; }
   save() { writeJson(this.file, this.saved); }
 
+  /**
+   * 구글에서 연결 파일을 받는 동안 다운로드 폴더를 본다. 지금부터 새로 생긴 구글 클라이언트 파일만 읽고,
+   * 찾으면 바로 로그인 화면을 띄운다.
+   */
+  expect(redirect, { every = 1000, limit = 10 * 60_000 } = {}) {
+    const link = this.link = { state: 'looking' };
+    const since = Date.now();
+    const look = async () => {
+      if (this.link !== link || link.state !== 'looking') return;
+      if (Date.now() - since > limit) { link.state = 'late'; return; }
+      try {
+        const client = await newClient(this.downloads, since);
+        if (this.link !== link) return;
+        if (client) { const url = this.begin(client, redirect); this.openUrl(url); return; }
+      } catch { if (this.link === link) link.state = 'blocked'; return; } // 맥에서 다운로드 폴더 접근을 허용하지 않은 때
+      setTimeout(look, every).unref();
+    };
+    look();
+  }
+
+  forget() { this.link = { state: 'idle' }; }
+
   /** 구글 로그인 화면의 주소를 만든다. 돌아올 때 state가 맞아야 받는다. */
   begin({ clientId, clientSecret }, redirect) {
     if (clientId) {
@@ -41,10 +67,12 @@ export class Google {
     if (!this.saved.clientId) throw new Error('구글 연결 파일을 먼저 골라 주세요.');
     const verifier = crypto.randomBytes(48).toString('base64url');
     this.waiting = { state: crypto.randomBytes(24).toString('hex'), verifier, redirect, until: Date.now() + 10 * 60_000 };
-    return `${this.urls.auth}?${new URLSearchParams({
+    const url = `${this.urls.auth}?${new URLSearchParams({
       client_id: this.saved.clientId, redirect_uri: redirect, response_type: 'code', scope: SCOPE, access_type: 'offline', prompt: 'consent',
       state: this.waiting.state, code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
     })}`;
+    this.link = { state: 'login', url };
+    return url;
   }
 
   async finish(query) {
@@ -61,6 +89,7 @@ export class Google {
     this.save();
     this.saved.account = (await this.get('about', { fields: 'user(emailAddress)' })).user?.emailAddress || null;
     this.save();
+    this.link = { state: 'connected' };
   }
 
   async disconnect() {
@@ -163,4 +192,24 @@ export class Google {
     return { bytes: await this.get(`files/${file.id}/export`, { mimeType: as[0] }, true), name: file.name + as[1] };
   }
 
+}
+
+async function newClient(dir, since) {
+  for (const name of await fs.readdir(dir)) {
+    if (!/^client_secret.*\.json$/i.test(name)) continue;
+    const file = path.join(dir, name);
+    try {
+      const stat = await fs.lstat(file);
+      if (!stat.isFile() || stat.size > 20_000 || Math.max(stat.mtimeMs, stat.birthtimeMs) < since - 1000) continue;
+      const { installed } = JSON.parse(await fs.readFile(file, 'utf8'));
+      if (installed?.client_id) return { clientId: installed.client_id, clientSecret: installed.client_secret };
+    } catch { /* 아직 다 받지 못했거나 다른 파일이다 */ }
+  }
+  return null;
+}
+
+function openBrowser(url) {
+  const opener = spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], { detached: true, stdio: 'ignore' });
+  opener.on('error', () => {}); // 열지 못하면 화면의 로그인 버튼을 쓴다
+  opener.unref();
 }
