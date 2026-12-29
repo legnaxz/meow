@@ -1,13 +1,14 @@
 // 부서, 지시, 하네스, 팀원
 import fs from 'node:fs';
 import path from 'node:path';
-import { applyMode, bad, choicesFrom, folder, pickRole, rolesFrom, rulesFrom, text } from '../input.mjs';
+import { applyMode, bad, choicesFrom, folder, pickRole, plainErrors, rolesFrom, rulesFrom, text } from '../input.mjs';
 import { askOf, master } from '../orchestrator.mjs';
 import { ROLE_PRESETS } from '../roles.mjs';
 import { newId } from '../store.mjs';
+import { repoChoice, vercelChoice } from './accounts.mjs';
 
 export default (ctx) => {
-  const { config, store, herdr, orchestrator, data, sync, broadcast, companyOf, deptOf, cwdOf, rootsOf } = ctx;
+  const { config, store, herdr, orchestrator, data, sync, broadcast, companyOf, deptOf, cwdOf, rootsOf, git, vercel, accounts } = ctx;
 
   const ownFolder = (role, base) => { if (role.cwd === base) role.cwd = null; };
 
@@ -22,10 +23,15 @@ export default (ctx) => {
       let cwd = body.cwd ? folder(body.cwd, body.createFolder) : body.cwd === undefined && tabCwd ? folder(tabCwd) : null;
       if (cwd === company.cwd) cwd = null;
       if (!cwd) folder(company.cwd);
+      const repo = await plainErrors(() => repoChoice(body.github, accounts));
+      const publish = vercelChoice(body.vercel, repo?.repo);
       const imported = (Array.isArray(body.roles) ? body.roles : []).map((r, i) => (r.paneId && roles[i].enabled ? [roles[i], String(r.paneId)] : null)).filter(Boolean);
       for (const [role, pane] of imported) sync.adopt(role, pane, String(body.herdrTabId));
       const kept = roles.filter((r, i) => r.enabled || !body.roles[i].paneId); // 고르지 않은 터미널 세션은 팀에 넣지 않는다
       for (const role of kept) ownFolder(role, cwd || company.cwd);
+      // 저장소를 만들거나 받지 못하면 부서를 만들기 전에 알려서 마법사에서 고칠 수 있게 한다.
+      if (repo) await plainErrors(() => git.start(cwd || company.cwd, repo));
+      if (publish?.mode === 'push') publish.problem = await vercel.connect(publish, repo.repo).then(() => null, (error) => ({ text: error.message, link: error.link || null }));
       let tabId = null;
       let paneId = null;
       if (herdr.connected && company.herdrId) {
@@ -40,7 +46,7 @@ export default (ctx) => {
       }
       if (company.auto) { delete company.auto; store.saveCompanies(); }
       const dept = orchestrator.createDept({
-        companyId: company.id, name, goal, cwd, roles: kept, herdrTabId: tabId, herdrPaneId: paneId,
+        companyId: company.id, name, goal, cwd, roles: kept, git: repo ? { repo: repo.repo } : undefined, vercel: publish || undefined, herdrTabId: tabId, herdrPaneId: paneId,
         harness: { rules: rulesFrom(body.rules), skills: choicesFrom(body.skills) },
       });
       await Promise.all(imported.map(([, pane]) => sync.quitPane(pane)));
@@ -48,7 +54,7 @@ export default (ctx) => {
       await sync.run();
       if (body.start) orchestrator.command(dept, `목표를 이루기 위한 일을 시작해라.\n\n목표: ${goal}`);
       broadcast({ type: 'state' });
-      return { id: dept.id };
+      return { id: dept.id, problem: publish?.problem?.text || null };
     },
 
     'GET /api/depts/:id': ({ id }) => {

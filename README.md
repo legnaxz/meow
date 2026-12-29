@@ -24,7 +24,7 @@ herdr 없이 쓰려면 `scripts/meow.sh open`을 실행합니다. 끄는 명령�
 | 부서 | 탭 | 목표 하나와 하네스 하나를 가집니다. |
 | 팀원 | 없음 | 저마다 따로 이어지는 Claude Code, Codex, Antigravity 세션입니다. |
 
-- **세팅 마법사**: 웹에서 새 부서를 만들거나, 웹 화면을 열어 둔 채 herdr에서 새 탭을 열면 나타납니다. 목표, 팀, 하네스, 스킬 순서로 정합니다.
+- **세팅 마법사**: 웹에서 새 부서를 만들거나, 웹 화면을 열어 둔 채 herdr에서 새 탭을 열면 나타납니다. 목표, 연결, 팀, 하네스, 스킬 순서로 정합니다. 연결에서는 GitHub 저장소와 Vercel에 올릴지를 정하며, 건너뛰어도 됩니다.
 - **작업 폴더 찾기**: 회사나 부서를 만들 때 **폴더 찾기**를 누르면 폴더를 열어 보거나 이름으로 검색하고, 새 폴더도 만들 수 있습니다. 검색은 홈 폴더 아래에서 하며 `node_modules`, 숨긴 폴더, `Library`, 사진, 음악, 동영상 폴더는 건너뜁니다.
 - **있던 탭 세팅**: herdr에 이미 있던 탭을 부서로 만들면 그 탭이 지금 있는 폴더를 작업 폴더로 씁니다. 탭의 창에 열려 있던 Claude Code, Codex, Antigravity 세션은 저마다의 폴더와 대화를 그대로 지닌 팀원으로 가져올 수 있습니다. 가져온 세션은 웹에서 이어 가고 터미널에 떠 있던 쪽은 꺼집니다. herdr가 세션 번호를 아는 세션만 가져올 수 있습니다.
 - **팀원별 폴더**: 팀원마다 작업 폴더를 따로 정할 수 있습니다. 비워 두면 부서 폴더를 씁니다.
@@ -68,6 +68,20 @@ herdr 없이 쓰려면 `scripts/meow.sh open`을 실행합니다. 끄는 명령�
 ### GitHub와 커밋 그래프
 
 부서마다 오른쪽 **GitHub**에서 저장소를 정하고 **커밋 그래프 보기**를 켜고 끕니다. 작업 폴더가 그 저장소이면 아직 올리지 않은 커밋까지, 아니면 GitHub CLI(`gh`)의 로그인으로 GitHub의 커밋을 보여 줍니다. 저장소를 정하면 팀원에게도 알려 주며, 푸시나 PR은 사장의 지시나 규칙에 있을 때만 하라고 전합니다.
+
+마법사의 **연결** 단계나 GitHub 칸에서 **GitHub 로그인**을 누르면 코드가 나오고, GitHub에 붙여 넣어 승인하면 끝납니다. `gh`가 없으면 Homebrew로 설치하고 이어서 로그인합니다. 로그인하면 이 컴퓨터의 `git push`도 그 계정을 쓰도록 `gh auth setup-git`을 실행합니다. 새 부서에서는 있는 저장소를 고르거나 새로 만들 수 있습니다. 새 저장소는 따로 고르지 않으면 비공개이고, 작업 폴더에 연결만 할 뿐 파일은 올리지 않습니다. 작업 폴더가 비어 있을 때 있는 저장소를 고르면 받아 옵니다.
+
+### Vercel에 올리기
+
+meow는 웹 서비스로 등록되어 있지 않아도 이 컴퓨터의 Vercel CLI로 로그인하므로 승인만 누르면 됩니다. CLI가 없거나 오래되었으면 meow의 기록 폴더 안에 받아 씁니다. Vercel에는 GitHub 계정으로 로그인할 수 있습니다. GitHub와 Vercel의 토큰은 각 CLI가 보관하고 meow는 읽거나 저장하지 않습니다. 셸을 쓰는 팀원은 이 컴퓨터에 로그인된 `gh`와 `vercel`을 부를 수 있습니다. 하네스에서 배포하지 말라고 지시하지만 막아 두는 것은 아닙니다.
+
+| 올리는 방식 | 하는 일 |
+| --- | --- |
+| 올리지 않음 | 기본값입니다. |
+| 내가 확인하고 누를 때만 | 올라갈 파일을 보여 주고, 사장이 누르면 작업 폴더를 올립니다. |
+| GitHub에 푸시할 때마다 자동으로 | Vercel이 저장소를 지켜보다 스스로 올립니다. meow의 확인 화면을 거치지 않습니다. GitHub에 Vercel 앱을 설치해야 할 수 있습니다. |
+
+Vercel CLI는 `.gitignore`를 따르지 않아 `.env`까지 올립니다. 그래서 확인 화면은 비밀번호나 키로 보이는 파일, 데이터 영역에서 복사한 `data/`, `.gitignore`에 있는 파일을 골라 빼 두고, 뺀 파일은 `.vercelignore`에 적습니다. 새 프로젝트의 첫 배포는 미리보기를 골라도 정식 주소로 갑니다. 자동 배포를 켠 부서를 지우거나 보관해도 Vercel의 연결은 남으니, 멈추려면 먼저 **올리지 않음**으로 바꾸세요.
 
 ### 리서처와 외부 브라우저
 
@@ -161,7 +175,7 @@ npm test      # 가짜 CLI로 전체 흐름 검사
 | --- | --- |
 | `server/app.mjs` | 부품을 만들어 잇고 서버를 켜고 끄기 |
 | `server/http.mjs`, `server/access.mjs` | 요청 받기, 접속 토큰과 페어링한 기기 확인 |
-| `server/routes/` | 주소별로 하는 일: 회사, 부서, 기기와 자료, 파일, GitHub |
+| `server/routes/` | 주소별로 하는 일: 회사, 부서, 기기와 자료, 파일, GitHub, Vercel |
 | `server/sync.mjs` | herdr 스페이스와 탭을 회사와 부서에 맞추기 |
 | `server/input.mjs` | 화면이 보낸 값 확인 |
 | `server/orchestrator.mjs` | 지시, 작업, 보고의 순서와 하네스 적용 |
@@ -174,11 +188,12 @@ npm test      # 가짜 CLI로 전체 흐름 검사
 | `server/herdr.mjs` | herdr 소켓 |
 | `server/devices.mjs`, `server/tailnet.mjs` | 페어링, 온라인 표시, 다른 기기의 접속 |
 | `server/data.mjs`, `server/google.mjs`, `server/data-mcp.mjs` | 허용한 폴더와 팀원이 자료를 읽는 도구 |
-| `server/git.mjs` | 저장소 정보와 커밋 |
+| `server/git.mjs` | 저장소 정보와 커밋, 저장소 만들기와 받기 |
+| `server/accounts.mjs`, `server/vercel.mjs` | GitHub와 Vercel 로그인, 올릴 파일 확인과 배포 |
 | `web/graph.js`, `web/layout.js`, `web/marks.js` | 조직도 그래프, 노드 배치 계산, AI 표시 |
 | `web/chat.js` | 팀원을 누르면 뜨는 세션 창 |
 | `web/ask.js`, `web/report.js` | 사장에게 묻는 질문 카드, 보고와 프로젝트 현황 |
-| `web/devices.js`, `web/data.js`, `web/git.js` | 기기와 데이터 영역 창, 부서의 데이터와 GitHub 칸 |
+| `web/devices.js`, `web/data.js`, `web/git.js`, `web/accounts.js`, `web/vercel.js` | 기기와 데이터 영역 창, 부서의 데이터, GitHub, Vercel 칸 |
 | `web/` | 화면 |
 
 글꼴은 [Pretendard](https://github.com/orioncactus/pretendard)이며 SIL Open Font License 1.1로 포함했습니다. 구조는 [Collie](https://github.com/AltanS/collie)를 참고했고 코드는 가져오지 않았습니다. AI 표시의 모양은 [lobe-icons](https://github.com/lobehub/lobe-icons)(MIT)에서 가져왔으며, 각 상표의 권리는 해당 회사에 있습니다. 하네스 분해도의 도면 표현은 [dimensional-drawing](https://github.com/enesozturk/dimensional-drawing)을 참고해 새로 그렸습니다.

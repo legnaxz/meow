@@ -11,6 +11,7 @@ import { gitPanel } from './git.js';
 import { renderGraph } from './graph.js';
 import { board, reports } from './report.js';
 import { mark } from './marks.js';
+import { vercelPanel } from './vercel.js';
 import { openCompany, openWizard, roleControls, ruleEditor, skillPicker } from './wizard.js';
 
 const $ = (id) => document.getElementById(id);
@@ -21,7 +22,7 @@ let view = null; // 현재 부서 화면의 고정 요소들
 let knownTabs = null;
 let drawnState = '';
 
-const PANELS = { flow: '흐름', session: '세션', harness: '하네스', skill: '스킬', output: '산출물', data: '데이터', git: 'GitHub' };
+const PANELS = { flow: '흐름', session: '세션', harness: '하네스', skill: '스킬', output: '산출물', data: '데이터', git: 'GitHub', vercel: 'Vercel' };
 const THEMES = { auto: '흑백 (자동)', ink: '흑백 어둡게', paper: '흑백 밝게', catppuccin: 'Catppuccin', 'tokyo-night': 'Tokyo Night', gruvbox: 'Gruvbox', 'catppuccin-latte': 'Catppuccin Latte (밝게)' };
 const APPLY = {
   next: ['다음 턴부터', '하던 일은 그대로 끝내고, 세션을 유지한 채 다음 프롬프트부터 새 하네스를 씁니다.'],
@@ -317,7 +318,7 @@ function drawPanel() {
   const top = view.panel.dataset.panel === ui.panel ? view.panel.scrollTop : 0;
   view.panelHead.replaceChildren(h('b', PANELS[ui.panel]), ui.panel === 'session' && ui.selected?.node ? h('button', { onclick: () => { ui.selected = null; drawMain(); } }, '모든 세션 보기') : '', h('button.icon', { 'aria-label': '패널 숨기기', onclick: () => showPanel(null) }, icon('close')));
   view.panel.dataset.panel = ui.panel;
-  view.panel.replaceChildren(...[{ flow, session, harness, skill, output, data: () => dataPanel(dept, state), git: () => gitPanel(dept) }[ui.panel]()].flat().filter(Boolean));
+  view.panel.replaceChildren(...[{ flow, session, harness, skill, output, data: () => dataPanel(dept, state), git: () => gitPanel(dept), vercel: () => vercelPanel(dept) }[ui.panel]()].flat().filter(Boolean));
   view.panel.scrollTop = top;
 }
 

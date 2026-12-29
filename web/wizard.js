@@ -1,8 +1,9 @@
-import { act, api, h, icon, modal } from './dom.js';
+import { VERCEL_MODES, accountsView, choose, onlyTeam, slug, teamField } from './accounts.js';
+import { act, api, h, icon, modal, toast } from './dom.js';
 import { folderField } from './folders.js';
 import { mark } from './marks.js';
 
-const STEPS = ['목표', '팀', '하네스', '스킬'];
+const STEPS = ['목표', '연결', '팀', '하네스', '스킬'];
 
 export function openCompany({ herdr, done }) {
   modal('새 회사', (close) => {
@@ -39,26 +40,37 @@ export function openWizard({ state, company, tab, done }) {
     ],
     rules: state.presets.rules.map((text) => ({ text, on: true })),
     skills: {},
+    github: { mode: 'off', repo: '', open: false },
+    vercel: { mode: 'off', project: '', team: '' },
   };
   const every = { name: '전체', engine: first, model: '', effort: '', speed: '' };
   let step = 0;
   let skills = null;
+  // 폴더를 바꾸면 그 폴더가 이어져 있는 저장소와 프로젝트로 다시 채운다. 사장이 손댄 칸은 그대로 둔다.
+  const folder = () => draft.cwd.trim() || company.cwd || '';
+  const touched = { github: false, vercel: false };
+  let looked = null;
+  let repos = null;
+  let onAccounts = () => {};
+  const accounts = accountsView(folder, () => onAccounts());
 
   return modal(tab ? `"${tab.label}" 탭 세팅` : '새 부서', (close) => {
     const box = h('div.wizard');
     const show = () => {
-      const page = [goal, team, rules, skill][step]();
+      const page = [goal, links, team, rules, skill][step]();
       const nextButton = h('button.primary', {
         onclick: act(async () => {
           if (step === 0 && !draft.name.trim()) throw new Error('부서 이름을 적어 주세요.');
           if (step === 0 && !draft.goal.trim()) throw new Error('목표를 적어 주세요.');
-          if (step === 1 && !draft.roles.some((r) => r.kind !== 'master' && r.enabled)) throw new Error('팀원을 한 명 이상 골라 주세요.');
-          if (step < 3) { step += 1; show(); return; }
+          if (step === 1) checkLinks();
+          if (step === 2 && !draft.roles.some((r) => r.kind !== 'master' && r.enabled)) throw new Error('팀원을 한 명 이상 골라 주세요.');
+          if (step < 4) { step += 1; show(); return; }
           const r = await api('POST', '/api/depts', { ...draft, companyId: company.id, herdrTabId: tab?.id, createFolder: true });
           close();
           done(r.id);
+          if (r.problem) toast(`부서는 만들었지만 Vercel 자동 배포는 아직입니다. ${r.problem}`, { error: true });
         }),
-      }, step < 3 ? '다음' : draft.start ? '만들고 시작' : '부서 만들기');
+      }, step < 4 ? '다음' : draft.start ? '만들고 시작' : '부서 만들기');
       const at = box.dataset.step === String(step) ? box.querySelector('.body')?.scrollTop : 0;
       const moved = box.dataset.step !== String(step);
       box.dataset.step = step;
@@ -79,6 +91,66 @@ export function openWizard({ state, company, tab, done }) {
       h('label', '작업 폴더', folderField({ value: draft.cwd, placeholder: `${company.cwd || '~'} (회사 폴더)`, start: company.cwd, onchange: (path) => { draft.cwd = path; skills = null; } }).node),
       h('p.hint', '비워 두면 회사 폴더를 함께 씁니다. 다른 부서와 같은 파일을 고칠 수 있다면 폴더를 나누세요.'),
     ];
+
+    const links = () => {
+      const repo = h('div');
+      const site = h('div');
+      const named = () => slug(draft.github.mode === 'off' ? '' : draft.github.repo.split('/').pop()) || slug(draft.name) || slug(folder().split('/').pop()) || 'meow-project';
+      const pick = (kind, key, redraw = true) => (value) => { draft[kind][key] = value; touched[kind] = true; if (redraw) draw(); };
+      const draw = () => {
+        const { info } = accounts;
+        const g = draft.github;
+        const v = draft.vercel;
+        const linked = info?.folder?.remotes[0];
+        const names = h('datalist', { id: 'wizard-repos' }, (repos || []).map((value) => h('option', { value })));
+        const field = h('input', { value: g.repo, spellcheck: false, autocomplete: 'off', placeholder: g.mode === 'new' ? '예: cat-shop' : '소유자/이름 또는 GitHub 주소', oninput: (e) => { pick('github', 'repo', false)(e.target.value.trim()); if (!touched.vercel) { v.project = named(); const box = site.querySelector('input.project'); if (box) box.value = v.project; } } });
+        if (g.mode === 'existing') field.setAttribute('list', 'wizard-repos');
+        repo.replaceChildren(...[
+          choose('저장소', 'wizard-github', [['off', '쓰지 않음'], ['existing', '있는 저장소 쓰기', linked && `작업 폴더가 ${linked}에 연결되어 있습니다.`], ['new', '새 저장소 만들기', linked ? '이미 연결된 폴더라 새로 만들 수 없습니다.' : '작업 폴더에 연결만 하고 파일은 아직 올리지 않습니다.', linked]], g.mode, (mode) => {
+            g.repo = mode === 'existing' ? linked || '' : mode === 'new' ? slug(draft.name) || slug(folder().split('/').pop()) : '';
+            if (mode === 'off' && v.mode === 'push') v.mode = 'button';
+            pick('github', 'mode')(mode);
+          }),
+          g.mode !== 'off' && h('label', g.mode === 'new' ? '새 저장소 이름' : 'GitHub 저장소', field), names,
+          g.mode === 'existing' && g.repo !== linked && h('p.hint', '작업 폴더가 비어 있으면 저장소를 받아 옵니다. 파일이 있으면 그대로 두고 저장소만 정합니다.'),
+          g.mode === 'new' && h('label.check', h('input', { type: 'checkbox', checked: g.open, onchange: (e) => pick('github', 'open', false)(e.target.checked) }), '누구나 볼 수 있는 공개 저장소로 만들기'),
+        ].filter(Boolean));
+        site.replaceChildren(...[
+          choose('결과물 올리기', 'wizard-vercel', VERCEL_MODES.map(([k, t, s]) => [k, t, k === 'push' && g.mode === 'off' ? 'GitHub 저장소를 정하면 고를 수 있습니다.' : s, k === 'push' && g.mode === 'off']), v.mode, (mode) => { v.project ||= named(); pick('vercel', 'mode')(mode); }),
+          v.mode !== 'off' && h('label', 'Vercel 프로젝트 이름', h('input.project', { value: v.project, maxLength: 100, spellcheck: false, autocomplete: 'off', oninput: (e) => pick('vercel', 'project', false)(e.target.value.trim()) })),
+          v.mode !== 'off' && teamField(info, v.team, pick('vercel', 'team', false)),
+        ].filter(Boolean));
+      };
+      let seen;
+      onAccounts = () => {
+        const { info } = accounts;
+        if (!info) return;
+        if (looked !== folder()) {
+          looked = folder();
+          const linked = info.folder?.remotes[0];
+          if (!touched.github) draft.github = { mode: linked ? 'existing' : 'off', repo: linked || '', open: false };
+          if (!touched.vercel) draft.vercel = { mode: info.folder?.vercel ? 'button' : 'off', project: info.folder?.vercel?.project || '', team: info.folder?.vercel?.team || '' };
+        }
+        draft.vercel.team ||= onlyTeam(info);
+        if (info.github.account && seen !== info.github.account) api('GET', '/api/repos').then((r) => { repos = r; site.isConnected && repo.querySelector('datalist')?.replaceChildren(...r.map((value) => h('option', { value }))); }, () => {});
+        const now = JSON.stringify([info.github.account, info.vercel.account, info.folder]);
+        if (seen === undefined || drawn !== now) { drawn = now; draw(); }
+        seen = info.github.account;
+      };
+      let drawn = '';
+      accounts.rows.length = 0;
+      const rows = ['github', 'vercel'].map((kind) => accounts.row(kind));
+      draw();
+      accounts.load();
+      return [h('p.hint', '모두 건너뛰어도 되고, 부서를 만든 뒤 오른쪽 패널에서 바꿀 수 있습니다.'), h('section.linkup', h('h3', 'GitHub'), rows[0], repo), h('section.linkup', h('h3', 'Vercel'), rows[1], site)];
+    };
+    const checkLinks = () => {
+      const { github: g, vercel: v } = draft;
+      if (g.mode !== 'off' && !g.repo) throw new Error('GitHub 저장소를 적거나 쓰지 않음을 골라 주세요.');
+      if (g.mode === 'new' && !accounts.info?.github.account) throw new Error('새 저장소를 만들려면 GitHub에 로그인해 주세요.');
+      if (v.mode !== 'off' && !accounts.info?.vercel.account) throw new Error('Vercel에 로그인하거나 올리지 않음을 골라 주세요.');
+      if (v.mode !== 'off' && accounts.info.vercel.teams.length > 1 && !v.team) throw new Error('Vercel 팀을 골라 주세요.');
+    };
 
     const team = () => [
       !ready.length && h('p.warn', 'Claude Code, Codex, Antigravity를 찾지 못했습니다. 부서는 만들 수 있지만 설치하고 로그인해야 일을 시작합니다.'),
