@@ -1,0 +1,83 @@
+// 회사, 보관함, 전체 상태
+import { bad, folder, plainErrors, text } from '../input.mjs';
+import { askOf } from '../orchestrator.mjs';
+import { PERMS, ROLE_PRESETS, RULE_PRESETS } from '../roles.mjs';
+import { newId } from '../store.mjs';
+
+export default (ctx) => {
+  const { store, herdr, engines, devices, archives, sync, broadcast, companyOf } = ctx;
+
+  // 화면에 보내는 모양
+  function stateView() {
+    const spaces = herdr.workspaces();
+    return {
+      herdr: { connected: herdr.connected },
+      engines: engines.list(),
+      aside: { ok: Boolean(engines.aside?.bin), profiles: engines.aside?.profiles || [] },
+      devices: { online: devices.view().filter((d) => d.online).length, total: devices.list.length },
+      presets: { roles: ROLE_PRESETS, rules: RULE_PRESETS, perms: PERMS },
+      archives: archives.list(),
+      companies: store.companies.map((c) => {
+        const depts = store.deptsOf(c.id);
+        const space = spaces.find((s) => s.id === c.herdrId);
+        return {
+          id: c.id, name: c.name, cwd: c.cwd, linked: Boolean(space),
+          depts: depts.map((d) => ({ id: d.id, name: d.name, status: d.status, goal: d.goal, asking: Boolean(askOf(d)) })),
+          newTabs: (space?.tabs || []).filter((t) => !depts.some((d) => d.herdrTabId === t.id)).map((t) => ({ id: t.id, label: t.label, cwd: t.cwd, restored: archives.restoredTabs.has(t.id), sessions: sync.openSessions(t.panes) })),
+        };
+      }),
+    };
+  }
+
+  return {
+    'GET /api/state': () => stateView(),
+
+    // CLI를 새로 설치하거나 로그인한 뒤 서버를 끄지 않고 다시 찾는다.
+    'POST /api/engines': async () => { await engines.detect(); await engines.loadModels(); broadcast({ type: 'state' }); },
+
+    'POST /api/companies': async (_, body) => {
+      const name = text(body.name, '회사 이름', 80);
+      const cwd = folder(body.cwd, body.createFolder);
+      const company = { id: newId('co'), createdAt: Date.now(), name, cwd };
+      if (herdr.connected) {
+        const made = await herdr.createWorkspace(name, cwd);
+        company.herdrId = made.workspaceId;
+      }
+      // 스페이스를 만드는 사이 동기화가 먼저 등록했으면 그 항목을 쓴다.
+      const existing = company.herdrId && store.companies.find((c) => c.herdrId === company.herdrId);
+      if (existing) delete existing.auto; else store.companies.push(company);
+      store.saveCompanies();
+      await sync.run();
+      broadcast({ type: 'state' });
+      return { id: (existing || company).id };
+    },
+
+    'POST /api/companies/:id': async ({ id }, body) => {
+      const company = companyOf(id);
+      const name = text(body.name, '회사 이름', 80);
+      if (company.herdrId && herdr.connected) await herdr.renameWorkspace(company.herdrId, name);
+      company.name = name;
+      store.saveCompanies();
+      await sync.run();
+      broadcast({ type: 'state' });
+    },
+
+    'GET /api/companies/:id/archive': ({ id }) => plainErrors(() => archives.preview(companyOf(id))),
+    'POST /api/companies/:id/archive': ({ id }) => plainErrors(async () => { const r = await archives.archive(companyOf(id)); broadcast({ type: 'state' }); return r; }),
+    'GET /api/archives/:id': ({ id }) => plainErrors(() => archives.view(id)),
+    'DELETE /api/archives/:id': ({ id }) => plainErrors(() => { archives.remove(id); broadcast({ type: 'state' }); }),
+    'POST /api/archives/:id/restore': ({ id }, body) => plainErrors(async () => {
+      try { return await archives.restore(id, { tabs: Array.isArray(body.tabs) ? body.tabs.map(String) : undefined, target: body.target ? companyOf(body.target) : null }); }
+      finally { broadcast({ type: 'state' }); }
+    }),
+
+    'DELETE /api/companies/:id': ({ id }) => {
+      const company = companyOf(id);
+      if (store.deptsOf(id).length) throw bad('부서가 남아 있는 회사는 지울 수 없습니다.');
+      if (herdr.workspaces().some((s) => s.id === company.herdrId)) throw bad('herdr 스페이스와 연결된 회사입니다. herdr에서 스페이스를 닫으면 사라집니다.');
+      store.companies = store.companies.filter((c) => c !== company);
+      store.saveCompanies();
+      broadcast({ type: 'state' });
+    },
+  };
+};

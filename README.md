@@ -157,6 +157,11 @@ npm test      # 가짜 CLI로 전체 흐름 검사
 
 | 파일 | 맡은 일 |
 | --- | --- |
+| `server/app.mjs` | 부품을 만들어 잇고 서버를 켜고 끄기 |
+| `server/http.mjs`, `server/access.mjs` | 요청 받기, 접속 토큰과 페어링한 기기 확인 |
+| `server/routes/` | 주소별로 하는 일: 회사, 부서, 기기와 자료, 파일, GitHub |
+| `server/sync.mjs` | herdr 스페이스와 탭을 회사와 부서에 맞추기 |
+| `server/input.mjs` | 화면이 보낸 값 확인 |
 | `server/orchestrator.mjs` | 지시, 작업, 보고의 순서와 하네스 적용 |
 | `server/harness.mjs` | 세션에 넣는 하네스 글과 프롬프트 마스터의 답 형식 |
 | `server/engines.mjs` | Claude Code, Codex, Antigravity 실행 |
