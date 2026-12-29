@@ -461,13 +461,21 @@ function schedule(kind) {
   }, 200);
 }
 
-const events = new EventSource('/api/events');
 let dropped = false;
-events.onmessage = (event) => {
-  const message = JSON.parse(event.data);
-  if (message.type === 'dept') { schedule('state'); if (message.id === ui.dept) schedule('dept'); } else schedule('state');
-};
-events.onopen = () => { if (dropped) { dropped = false; toast('다시 연결했습니다.'); refresh().catch(() => {}); } };
-events.onerror = () => { if (!dropped) toast('서버와 연결이 끊겼습니다. 다시 연결하는 중입니다.'); dropped = true; };
+function listen() {
+  const events = new EventSource('/api/events');
+  events.onmessage = (event) => {
+    const message = JSON.parse(event.data);
+    if (message.type === 'dept') { schedule('state'); if (message.id === ui.dept) schedule('dept'); } else schedule('state');
+  };
+  events.onopen = () => { if (dropped) { dropped = false; toast('다시 연결했습니다.'); refresh().catch(() => {}); } };
+  events.onerror = () => {
+    if (!dropped) toast('서버와 연결이 끊겼습니다. 다시 연결하는 중입니다.');
+    dropped = true;
+    // 401 같은 답을 받으면 브라우저가 스스로 다시 잇지 않는다. 접속 토큰이 바뀌는 순간에 생긴다.
+    if (events.readyState === EventSource.CLOSED) setTimeout(listen, 3000);
+  };
+}
+listen();
 
 refresh().catch((error) => toast(error.message));

@@ -102,8 +102,9 @@ function unpair(d) {
     if (lost.isConnected && lost.checked) await renew();
     await again();
   });
+  if (!self) box.querySelector('.actions').before(h('p', { style: 'margin-top:10px' }, '잃어버린 기기는 Tailscale에 로그인된 채일 수 있으니 ', h('a', { href: 'https://login.tailscale.com/admin/machines', target: '_blank', rel: 'noreferrer', style: 'color:var(--blue)' }, 'Tailscale 기기 목록'), '에서도 지우세요.'));
   // 지시할 수 있던 기기는 셸을 쓰는 팀원을 통해 접속 링크를 알아냈을 수도 있다.
-  if (d.kind === 'browser' && !self) box.querySelector('.actions').before(h('label.check', { style: 'margin-top:14px' }, lost, '접속 링크도 새로 만들기 (잃어버린 기기라면 꼭 켜 두세요)'));
+  if (d.kind === 'browser' && !self) box.querySelector('.actions').before(h('label.check', { style: 'margin-top:14px' }, lost, '접속 링크도 새로 만들기'));
 }
 
 async function invite(kind) {
