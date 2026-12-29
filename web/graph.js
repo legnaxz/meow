@@ -8,6 +8,8 @@ const CARD = 208; // 팀원 카드의 가장 좁은 폭
 const H = 84; // 카드 높이. 이름 줄과 마지막 프롬프트 한 줄만 담는다
 const RANK = ['unused', 'cancelled', 'done', 'failed', 'queued', 'running']; // 뒤에 있을수록 위에 그린다
 
+let watch; // 그래프는 자주 새로 그리므로, 앞 그래프의 크기 감시를 끊고 하나만 둔다
+
 /** 조직도: 사장과 하네스가 프롬프트 마스터로, 마스터가 팀원으로 이어진다. 선 하나가 실제로 오간 프롬프트다. */
 export function renderGraph(dept, { selected, onSelect, onHarness }) {
   const root = h('div.graph', { role: 'group', 'aria-label': '프롬프트 연결도' });
@@ -54,8 +56,9 @@ export function renderGraph(dept, { selected, onSelect, onHarness }) {
     draw('harness', lead.id, 'unused', plan.route({ from: 'harness', to: lead.id }));
     for (const e of edges) draw(e.from, e.to, e.state, plan.route(e), e.kind);
   };
-  const watch = new ResizeObserver(layout);
-  requestAnimationFrame(() => { if (root.parentElement) watch.observe(root.parentElement); });
+  watch?.disconnect();
+  const mine = watch = new ResizeObserver(layout);
+  requestAnimationFrame(() => { if (mine === watch && root.parentElement) mine.observe(root.parentElement); });
   return root;
 }
 

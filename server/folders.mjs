@@ -12,7 +12,8 @@ const USUAL = ['Desktop', 'Documents', 'Downloads', 'Projects', 'projects', 'Dev
 
 // macOS는 한글 파일 이름을 자모로 풀어 저장하기도 해서 모아쓴 꼴로 맞춰 비교한다.
 const plain = (s) => s.normalize('NFC').toLowerCase();
-const byName = (a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true });
+const order = new Intl.Collator('ko', { numeric: true }); // localeCompare는 부를 때마다 규칙을 새로 만들어 느리다
+export const byName = (a, b) => order.compare(a.name, b.name);
 
 const isDir = (p) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 const entry = (dir, name, home) => ({ name: name.normalize('NFC'), path: path.join(dir, name), git: !(dir === home && ASKS.has(name)) && existsSync(path.join(dir, name, '.git')) });
