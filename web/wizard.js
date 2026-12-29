@@ -1,5 +1,6 @@
 import { act, api, h, icon, modal } from './dom.js';
 import { folderField } from './folders.js';
+import { mark } from './marks.js';
 
 const STEPS = ['목표', '팀', '하네스', '스킬'];
 
@@ -96,10 +97,11 @@ export function openWizard({ state, company, tab, done }) {
       h('button', { onclick: () => { draft.roles.push({ kind: 'custom', id: `custom${Date.now() % 1e6}`, name: '새 팀원', brief: '맡을 일을 적어 주세요.', perm: 'edit', engine: first, model: '', effort: '', speed: '', enabled: true }); show(); } }, '팀원 추가'),
     ];
 
+    const badge = (r) => { r.badge = h('span.badge', mark(r.engine, true)); return r.badge; };
     const roleRow = (r) => h(`fieldset.role${r.enabled ? '' : '.off'}`,
-      h('label.check', h('input', { type: 'checkbox', checked: r.enabled, disabled: r.required, onchange: (e) => { r.enabled = e.target.checked; show(); } }), h('b', r.name)),
+      h('label.check', h('input', { type: 'checkbox', checked: r.enabled, disabled: r.required, onchange: (e) => { r.enabled = e.target.checked; show(); } }), h('b', r.name), badge(r)),
       r.open && h('p.mono.hint', `${r.engine} 세션 ${r.open.session} · ${r.open.cwd}`),
-      r.enabled && roleControls(state, r, undefined, { engine: !r.open }),
+      r.enabled && roleControls(state, r, () => r.badge?.replaceChildren(mark(r.engine, true)), { engine: !r.open }),
       r.enabled && h('details', h('summary', r.open ? '이름과 맡은 일' : '맡은 일과 폴더'), r.kind === 'custom' && h('input', { ...bind(r, 'name'), maxLength: 40, 'aria-label': '팀원 이름' }), h('textarea', { ...bind(r, 'brief'), rows: 3, 'aria-label': `${r.name}이 맡은 일` }),
         !r.open && r.kind !== 'master' && h('label', '따로 쓸 작업 폴더', folderField({ value: r.cwd || '', placeholder: '비워 두면 부서 폴더', start: draft.cwd || company.cwd, onchange: (path) => { r.cwd = path.trim(); skills = null; } }).node)));
 

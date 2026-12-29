@@ -1,155 +1,234 @@
 import { h, STATUS } from './dom.js';
 import { sheet } from './draw.js';
+import { engineName, mark } from './marks.js';
 
 const LIVE = ['queued', 'running'];
-const H = 76;
+const GAP = 16;
+const CARD = 224; // 팀원 카드의 가장 좁은 폭
+const RANK = ['unused', 'cancelled', 'done', 'failed', 'queued', 'running']; // 뒤에 있을수록 위에 그린다
 
-/** 평면도: 사장 → 프롬프트 마스터 → 팀원 세션. 지시선 하나가 실제로 오간 프롬프트다. */
-export function renderGraph(dept, { selected, onSelect }) {
-  const root = h('div.graph');
-  const team = dept.roles.filter((r) => r.enabled && r.kind !== 'master');
+/** 조직도: 사장과 하네스가 프롬프트 마스터로, 마스터가 팀원으로 이어진다. 선 하나가 실제로 오간 프롬프트다. */
+export function renderGraph(dept, { selected, onSelect, onHarness }) {
+  const root = h('div.graph', { role: 'group', 'aria-label': '프롬프트 연결도' });
   const lead = dept.roles.find((r) => r.kind === 'master');
-  const nodes = [{ id: 'boss', name: '사장', boss: true }, { ...lead, lead: true }, ...team];
-  const cards = new Map(nodes.map((n) => [n.id, card(n, dept, selected, onSelect)]));
-  const kit = sheet();
-  const labels = h('div');
-  root.append(kit.root, ...cards.values(), labels);
-
-  const edges = edgesOf(dept, lead, team);
+  const team = dept.roles.filter((r) => r.enabled && r.kind !== 'master');
+  const edges = edgesOf(dept, lead, team).sort((a, b) => RANK.indexOf(a.state) - RANK.indexOf(b.state));
   const links = edges.filter((e) => e.kind === 'after');
-  const orders = dept.prompts.filter((p) => p.kind === 'order').length;
-  const tasks = dept.prompts.filter((p) => p.kind === 'task' && !p.direct);
-  const direct = edges.filter((e) => e.kind === 'direct');
+  const open = (id, prompt) => onSelect({ node: id, prompt });
+  const cards = new Map([['boss', bossCard(dept, lead, open)], ['harness', harnessCard(dept, onHarness)],
+    ...[lead, ...team].map((r) => [r.id, roleCard(r, dept, selected, open, links)])]);
+  const kit = sheet();
+  kit.root.setAttribute('class', 'lines');
+  root.append(kit.root, ...cards.values());
+
+  // 가리킨 노드와 바로 이어진 것만 또렷하게 남긴다.
+  const focus = (id) => {
+    root.classList.toggle('focus', Boolean(id));
+    const near = new Set([id]);
+    for (const e of [...edges, { from: 'harness', to: lead.id }]) if (e.from === id || e.to === id) near.add(e.from).add(e.to);
+    for (const [key, card] of cards) card.classList.toggle('near', near.has(key));
+    for (const line of kit.root.querySelectorAll('.edge')) line.classList.toggle('near', line.dataset.from === id || line.dataset.to === id);
+  };
+  for (const [id, card] of cards) {
+    card.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') focus(id); });
+    card.addEventListener('pointerleave', () => focus(null));
+  }
 
   const layout = () => {
-    const width = root.clientWidth;
+    const pane = root.parentElement;
+    const width = pane?.clientWidth;
     if (!width) return;
-    const narrow = width < 660;
-    const place = new Map();
-    let height;
-    if (narrow) {
-      const gap = 44;
-      nodes.forEach((n, i) => { const x = n.boss || n.lead ? 0 : 56; place.set(n.id, { x, y: 4 + i * (H + gap), w: width - x - (direct.length ? 20 : 0), h: H }); });
-      height = nodes.length * (H + gap) - gap + 8;
-    } else {
-      const top = 62;
-      const step = H + 22;
-      const right = 26 + links.length * 9;
-      const w = Math.min(240, width * 0.27);
-      const bossW = Math.min(120, width * 0.13);
-      const tall = Math.max(team.length * step - 22, 220);
-      height = top + tall + (direct.length ? 34 : 14);
-      const mid = top + tall / 2 - H / 2;
-      place.set('boss', { x: 8, y: mid, w: bossW, h: H });
-      place.set(lead.id, { x: bossW + 48, y: mid, w: w * 0.92, h: H });
-      const first = top + (tall - (team.length * step - 22)) / 2;
-      team.forEach((r, i) => place.set(r.id, { x: width - w - right, y: first + i * step, w, h: H }));
+    // 그래프 칸의 높이가 정해진 넓은 화면에서는 카드를 늘려 칸을 채운다.
+    const room = pane.clientWidth < pane.parentElement.clientWidth * 0.9 ? pane.clientHeight : 0;
+    const plan = width < 640 ? stacked(width, dept, lead, team) : chart(width, room, lead, team, links.length);
+    root.style.width = `${plan.width}px`;
+    root.style.height = `${plan.height}px`;
+    for (const [id, p] of plan.place) {
+      Object.assign(cards.get(id).style, { left: `${p.x}px`, top: `${p.y}px`, width: `${p.w}px`, height: `${p.h}px` });
+      cards.get(id).classList.toggle('tall', p.h >= 196);
+      cards.get(id).classList.toggle('short', p.h < 176);
+      cards.get(id).classList.toggle('tiny', p.h < 100);
     }
-    root.style.height = `${height}px`;
-    for (const [id, p] of place) Object.assign(cards.get(id).style, { left: `${p.x}px`, top: `${p.y}px`, width: `${p.w}px`, height: `${p.h}px` });
-    kit.root.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    kit.root.setAttribute('viewBox', `0 0 ${plan.width} ${plan.height}`);
     kit.clear();
-    labels.replaceChildren();
-
-    const boss = place.get('boss');
-    const chief = place.get(lead.id);
-    const role = place.get(team[0]?.id);
-    const center = (p) => p.x + p.w / 2;
-    if (!narrow && role) {
-      kit.line(0, chief.y + H / 2, chief.x + chief.w + 34, chief.y + H / 2, 'd-center');
-      kit.line(center(role), 40, center(role), height, 'd-center');
-      kit.dim(center(boss), center(chief), 22, [boss.y, chief.y], `지시 ${orders}`);
-      kit.dim(center(chief), center(role), 22, [chief.y, role.y], `프롬프트 ${tasks.length} · 완료 ${tasks.filter((t) => t.status === 'done').length}`);
-    }
-
-    const draw = (edge, d) => kit.add('path', { d, class: `edge ${edge.state}`, 'marker-end': edge.state === 'unused' ? null : kit.arrowFor(edge.state) });
-    const label = (edge, x, y, w) => {
-      if (!edge.last) return;
-      labels.append(h(`button.callout.${edge.state}`, {
-        style: `left:${x}px;top:${y}px;max-width:${w}px`, title: edge.last.title,
-        'aria-label': `${edge.label}: ${edge.last.title}, ${STATUS[edge.last.status]}`, onclick: () => onSelect({ node: edge.to, prompt: edge.last.id }),
-      }, edge.last.no && h('i', edge.last.no), h('span', edge.last.title), edge.count > 1 && h('small', `총 ${edge.count}`)));
-    };
-    let lane = 0;
-    for (const edge of edges) {
-      const a = place.get(edge.from);
-      const b = place.get(edge.to);
-      if (!a || !b) continue;
-      if (edge.kind === 'after') {
-        if (narrow) continue;
-        const x = a.x + a.w;
-        const out = x + 16 + 9 * lane++;
-        const y1 = a.y + H * 0.68;
-        const y2 = b.y + H * 0.32;
-        kit.add('circle', { cx: x, cy: y1, r: 2, class: 'd-solid' });
-        draw(edge, `M${x},${y1} H${out} V${y2} H${b.x + b.w}`);
-      } else if (edge.kind === 'direct') {
-        // 마스터를 거치지 않은 선은 아래로 돌아 팀원의 아래쪽으로 들어간다.
-        if (narrow) draw(edge, `M${a.x + a.w},${a.y + H / 2} H${width - 6} V${b.y + H * 0.7} H${b.x + b.w}`);
-        else {
-          const y = b.y + H * 0.82;
-          draw(edge, `M${a.x + 14},${a.y + H} V${height - 8} H${b.x - 18} V${y} H${b.x}`);
-          label(edge, place.get(lead.id).x + place.get(lead.id).w + 52, y + 13, b.x - place.get(lead.id).x - place.get(lead.id).w - 76);
-        }
-      } else if (narrow) {
-        const y = edge.from === 'boss' ? b.y : b.y + H / 2;
-        draw(edge, edge.from === 'boss' ? `M24,${a.y + H} V${y}` : `M24,${a.y + H} V${y} H${b.x}`);
-        label(edge, (edge.from === 'boss' ? 0 : b.x) + 38, b.y - 7, b.w - 50);
-      } else if (edge.from === 'boss') {
-        draw(edge, `M${a.x + a.w},${a.y + H / 2} H${b.x}`);
-        label(edge, a.x + (direct.length ? 24 : 0), a.y + H + 34, b.x + b.w - a.x - 24);
-      } else {
-        const x1 = a.x + a.w;
-        const y1 = a.y + H / 2;
-        const y2 = b.y + H / 2;
-        const shoulder = x1 + 40;
-        if (edge.last) kit.add('circle', { cx: x1, cy: y1, r: 2, class: 'd-solid' });
-        draw(edge, `M${x1},${y1} L${shoulder},${y2} H${b.x}`);
-        label(edge, shoulder + 4, y2 - 5, b.x - shoulder - 16);
-      }
-    }
+    const draw = (from, to, state, points, kind = '') => points && kit.add('path', {
+      d: path(points), class: `edge ${state} ${kind}`, 'data-from': from, 'data-to': to, 'marker-end': state === 'unused' ? null : kit.arrowFor(state),
+    });
+    draw('harness', lead.id, 'unused', plan.route({ from: 'harness', to: lead.id }));
+    for (const e of edges) draw(e.from, e.to, e.state, plan.route(e), e.kind);
   };
-  new ResizeObserver(layout).observe(root);
-
-  const key = (state, text) => h('span', h(`i.key.${state}`), text);
-  return h('div.view', root, h('div.caption', h('b', '프롬프트 연결도'), h('div.keys', key('running', '진행 중'), key('queued', '대기'), key('done', '완료'), key('failed', '실패'), key('unused', '쓰지 않음'))));
+  const watch = new ResizeObserver(layout);
+  requestAnimationFrame(() => { if (root.parentElement) watch.observe(root.parentElement); });
+  return root;
 }
 
-function edgesOf(dept, lead, team) {
-  const orders = dept.prompts.filter((p) => p.kind === 'order');
-  const tasks = dept.prompts.filter((p) => p.kind === 'task' && !p.direct);
-  const make = (from, to, list, label) => {
-    const last = list.find((p) => p.status === 'running') || list.find((p) => p.status === 'queued') || list.at(-1);
-    return { key: `${from}>${to}`, from, to, last, count: list.length, state: last?.status || 'unused', label };
+/** 넓은 화면: 위에 사장, 마스터, 하네스를 두고 팀원을 아래 줄에 채운다. */
+function chart(full, room, lead, team, links) {
+  const n = Math.max(team.length, 1);
+  const most = Math.max(1, Math.floor((full + GAP) / (CARD + GAP)));
+  const cols = Math.ceil(n / Math.ceil(n / most));
+  const rows = Math.ceil(n / cols);
+  const w = Math.min(360, (full - GAP * (cols - 1)) / cols);
+  const width = Math.min(full, Math.max(cols * (w + GAP) - GAP, 1000));
+  const lanes = Math.min(links, 5);
+  const under = lanes ? 12 + lanes * 8 : 0;
+  const between = 56 + under;
+  const fixed = 64 + (rows - 1) * between + under + 2;
+  const spare = room ? room - fixed - 162 - rows * 180 : 0;
+  const more = Math.max(0, spare) / (rows + 0.5);
+  const cardH = 180 + Math.min(64, more);
+  const topH = 162 + Math.min(32, more / 2);
+
+  const place = new Map();
+  const chief = Math.min(400, width * 0.4);
+  const side = Math.min(272, width * 0.26);
+  const span = Math.min(112, (width - chief) / 2 - side);
+  const x0 = (width - chief) / 2;
+  place.set('boss', { x: x0 - span - side, y: 1, w: side, h: topH });
+  place.set(lead.id, { x: x0, y: 1, w: chief, h: topH });
+  place.set('harness', { x: x0 + chief + span, y: 1, w: side, h: topH });
+  const top = (row) => 1 + topH + 64 + row * (cardH + between);
+  const left = (row, count) => (width - (count * (w + GAP) - GAP)) / 2;
+  team.forEach((r, i) => {
+    const row = Math.floor(i / cols);
+    const count = Math.min(cols, n - row * cols);
+    place.set(r.id, { x: left(row, count) + (i % cols) * (w + GAP), y: top(row), w, h: cardH, row });
+  });
+  // 아랫줄로 가는 선은 윗줄 카드 사이의 틈 가운데 중앙에 가장 가까운 곳으로 내려간다.
+  const gutter = left(0, cols) + Math.ceil(cols / 2) * (w + GAP) - GAP / 2;
+  const mid = (p) => p.x + p.w / 2;
+  let lane = 0;
+
+  const route = (e) => {
+    const a = place.get(e.from);
+    const b = place.get(e.to);
+    if (!a || !b) return null;
+    if (e.from === 'harness') return [[a.x, a.y + a.h / 2], [b.x + b.w, a.y + a.h / 2]];
+    if (e.from === 'boss' && !e.kind) return [[a.x + a.w, a.y + a.h / 2], [b.x, a.y + a.h / 2]];
+    if (e.kind === 'after') {
+      const k = lane++ % 5;
+      const y = 12 + 8 * k;
+      const ya = a.y + a.h + y;
+      const yb = b.y + b.h + y;
+      const x1 = a.x + a.w * 0.74 + k * 6;
+      const x2 = b.x + b.w * 0.26 - k * 6;
+      if (a.row === b.row) return [[x1, a.y + a.h], [x1, ya], [x2, ya], [x2, b.y + b.h]];
+      if (b.row === a.row + 1) return [[x1, a.y + a.h], [x1, ya], [x1 - a.x + b.x, ya], [x1 - a.x + b.x, b.y]]; // 바로 아랫줄은 위로 들어간다
+      return [[x1, a.y + a.h], [x1, ya], [gutter, ya], [gutter, yb], [x2, yb], [x2, b.y + b.h]];
+    }
+    const direct = e.kind === 'direct';
+    const shift = direct ? -10 : 0;
+    const x1 = mid(a);
+    const x2 = direct ? b.x + 28 : mid(b);
+    const bus = 1 + topH + 32 + shift;
+    const down = b.row ? [[gutter + shift / 3, bus], [gutter + shift / 3, b.y - 28 + shift]] : [];
+    return [[x1, a.y + a.h], [x1, bus], ...down, [x2, b.row ? b.y - 28 + shift : bus], [x2, b.y]];
   };
-  const edges = [make('boss', lead.id, orders, '사장에서 프롬프트 마스터로')];
-  for (const role of team) edges.push(make(lead.id, role.id, tasks.filter((p) => p.to === role.id), `프롬프트 마스터에서 ${role.name}(으)로`));
+  return { width, height: top(rows - 1) + cardH + under + 1, place, route };
+}
+
+/** 좁은 화면: 왼쪽 줄기에서 가지가 뻗는 목록. 아직 안 쓴 팀원은 짧게 접는다. */
+function stacked(width, dept, lead, team) {
+  const place = new Map();
+  const half = (width - 12) / 2;
+  place.set('boss', { x: 0, y: 1, w: half, h: 68 });
+  place.set('harness', { x: half + 12, y: 1, w: half, h: 68 });
+  place.set(lead.id, { x: 0, y: 97, w: width, h: 164 });
+  let y = 285;
+  for (const r of team) {
+    const height = dept.prompts.some((p) => p.to === r.id) ? 164 : 70;
+    place.set(r.id, { x: 28, y, w: width - 28, h: height });
+    y += height + 12;
+  }
+  const route = (e) => {
+    const a = place.get(e.from);
+    const b = place.get(e.to);
+    if (!a || !b || e.kind === 'after') return null;
+    if (b === place.get(lead.id)) return [[a.x + a.w / 2, a.y + a.h], [a.x + a.w / 2, b.y]];
+    const x = e.kind === 'direct' ? 5 : 14;
+    const at = b.y + 35 + (e.kind === 'direct' ? 14 : 0);
+    return [[x, a.y + a.h], [x, at], [b.x, at]];
+  };
+  return { width, height: y - 11, place, route };
+}
+
+/** 꺾인 선의 모서리를 둥글린다. */
+function path(points) {
+  const p = points.filter((q, i) => !i || q[0] !== points[i - 1][0] || q[1] !== points[i - 1][1]);
+  let d = `M${p[0]}`;
+  for (let i = 1; i < p.length - 1; i++) {
+    const [a, b, c] = [p[i - 1], p[i], p[i + 1]];
+    const toward = (q) => { const len = Math.hypot(q[0] - b[0], q[1] - b[1]); const r = Math.min(8, len / 2); return [b[0] + ((q[0] - b[0]) * r) / len, b[1] + ((q[1] - b[1]) * r) / len]; };
+    d += ` L${toward(a)} Q${b} ${toward(c)}`;
+  }
+  return `${d} L${p.at(-1)}`;
+}
+
+const pickLast = (list) => list.find((p) => p.status === 'running') || list.find((p) => p.status === 'queued') || list.at(-1);
+
+function edgesOf(dept, lead, team) {
+  const orders = dept.prompts.filter((p) => p.kind === 'order' && !p.direct);
+  const tasks = dept.prompts.filter((p) => p.kind === 'task' && !p.direct);
+  const make = (from, to, list) => ({ from, to, state: pickLast(list)?.status || 'unused' });
+  const edges = [make('boss', lead.id, orders)];
+  for (const role of team) edges.push(make(lead.id, role.id, tasks.filter((p) => p.to === role.id)));
   for (const role of team) {
     const list = dept.prompts.filter((p) => p.direct && p.to === role.id);
-    if (list.length) edges.push({ ...make('boss', role.id, list, `사장에서 ${role.name}(으)로 직접`), kind: 'direct' });
+    if (list.length) edges.push({ ...make('boss', role.id, list), kind: 'direct' });
   }
   // 앞 팀원의 보고가 다음 팀원의 프롬프트에 들어간 경우
   const links = new Map();
   for (const task of tasks.slice(-20)) {
     for (const id of task.after) {
       const before = tasks.find((p) => p.id === id);
-      if (before && before.to !== task.to) links.set(`${before.to}>${task.to}`, { key: `${before.to}>${task.to}`, kind: 'after', from: before.to, to: task.to, state: task.status });
+      if (before && before.to !== task.to) links.set(`${before.to}>${task.to}`, { kind: 'after', from: before.to, to: task.to, state: task.status });
     }
   }
   return [...links.values(), ...edges];
 }
 
-function card(n, dept, selected, onSelect) {
-  if (n.boss) return h(`div.node.boss${dept.ask ? '.waiting' : ''}`, h('b', n.name), h('small', dept.ask ? '답할 차례' : `하네스 v${dept.harness.version}`));
-  const mine = dept.prompts.filter((p) => p.to === n.id && ['task', 'order', 'review'].includes(p.kind));
-  const last = mine.at(-1);
-  const state = n.lead && dept.ask && !n.busy ? 'waiting' : n.busy ? 'running' : mine.some((p) => LIVE.includes(p.status)) ? 'queued' : last?.status || 'unused';
+/** 보고를 카드에 넣을 한 줄 글로 줄인다. */
+const brief = (text) => String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(/^\s*(?:#{1,6}|[-*]|\d+\.)\s+/gm, '').replace(/[*`]/g, '').replace(/\s+/g, ' ').trim().slice(0, 240);
+
+const callout = (p, onclick) => h(`button.callout.${p.status}`, { onclick, title: p.title }, p.no && h('i', p.no), h('span', p.title));
+
+function ticks(list) {
+  return h('span.ticks', { 'aria-hidden': 'true' }, list.slice(-8).map((p) => h(`i.${p.status}`)));
+}
+
+function bossCard(dept, lead, open) {
+  const orders = dept.prompts.filter((p) => p.from === 'boss' && ['order', 'task'].includes(p.kind));
+  const last = orders.at(-1);
+  return h(`div.node.boss${dept.ask ? '.waiting' : ''}`,
+    h('div.top', mark('boss'), h('div.name', h('b', '사장'), h('small', dept.ask ? '답할 차례' : `지시 ${orders.length}건`))),
+    last && callout(last, () => open(last.to === lead.id || !last.direct ? lead.id : last.to, last.id)));
+}
+
+function harnessCard(dept, onHarness) {
+  const rules = dept.harness.rules.filter((r) => r.on).length;
+  const team = dept.roles.filter((r) => r.enabled);
+  const late = team.filter((r) => r.sessionId && r.harnessSeen !== dept.harness.version).length;
+  return h('div.node.harness',
+    h('div.top', mark('harness'), h('div.name', h('button.hit', { onclick: onHarness }, h('b', `하네스 v${dept.harness.version}`)), h('small', rules ? `규칙 ${rules}개 적용 중` : '규칙 없음'))),
+    h('p.did', late ? `${late}명은 다음 턴부터 이 버전을 따릅니다.` : rules ? '이 탭의 모든 세션이 이 규칙을 따릅니다.' : '규칙을 더하면 이 탭의 모든 세션이 따릅니다.'));
+}
+
+function roleCard(r, dept, selected, open, links) {
+  const lead = r.kind === 'master';
+  const mine = dept.prompts.filter((p) => p.to === r.id && ['task', 'order', 'review'].includes(p.kind));
+  const last = pickLast(mine);
+  const state = lead && dept.ask && !r.busy ? 'waiting' : r.busy ? 'running' : mine.some((p) => LIVE.includes(p.status)) ? 'queued' : last?.status || 'unused';
   const label = state === 'waiting' ? '답 기다림' : STATUS[state] || '시작 전';
-  const stale = n.sessionId && n.harnessSeen !== dept.harness.version;
-  return h(`button.node.k-${n.kind}.${state}${n.lead ? '.lead' : ''}${selected?.node === n.id ? '.picked' : ''}`, {
-    onclick: () => onSelect({ node: n.id }), 'aria-label': `${n.name}, ${label}`,
-  },
-  h('span.top', h('i.mark'), h('b', n.name), h('em', label)),
-  h('small', `${n.engine}${n.cwd ? ` · ${n.cwd.split('/').pop()}/` : ''}${n.model ? ` · ${n.model}` : ''}${n.effort ? ` · ${n.effort}` : ''}`),
-  h('small', n.activity || (stale ? `다음 턴부터 하네스 v${dept.harness.version}` : n.sessionId ? `세션 ${n.sessionId.slice(0, 8)}` : '세션 없음')));
+  const from = links.filter((e) => e.to === r.id).map((e) => dept.roles.find((x) => x.id === e.from)?.name).filter(Boolean);
+  const did = r.busy ? r.activity || '프롬프트를 읽고 있습니다.' : last ? brief(last.error || last.result) : r.brief;
+  const stale = r.sessionId && r.harnessSeen !== dept.harness.version;
+  return h(`div.node.k-${r.kind}.${state}${lead ? '.lead' : ''}${selected?.node === r.id ? '.picked' : ''}`,
+    h('div.top', mark(r.engine),
+      h('div.name', h('button.hit', { onclick: () => open(r.id), 'aria-label': `${r.name}, ${engineName(r.engine)}, ${label}` }, h('b', r.name)),
+        h('small', { title: r.cwd || null }, [engineName(r.engine), r.model || r.activeModel, r.effort, r.cwd && `${r.cwd.split('/').pop()}/`].filter(Boolean).join(' · '))),
+      h('em', label)),
+    last && callout(last, () => open(r.id, last.id)),
+    did && h('p.did', did),
+    mine.length > 0 && h('div.bottom', ticks(mine), h('small', `완료 ${mine.filter((p) => p.status === 'done').length}/${mine.length}`),
+      h('small', stale ? `다음 턴에 하네스 v${dept.harness.version}` : from.length ? `${from.join(', ')} 보고 받음` : '')));
 }

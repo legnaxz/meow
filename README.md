@@ -32,7 +32,8 @@ herdr 없이 쓰려면 `scripts/meow.sh open`을 실행합니다. 끄는 명령�
 - **파일 탐색기**: 부서 화면 왼쪽에서 작업 폴더를 펼쳐 봅니다. 점은 팀이 바꾼 파일입니다. 팀원마다 폴더가 다르면 위에서 폴더를 고릅니다. ✕로 접으면 세로 탭만 남습니다.
 - **스페이스 메뉴**: 왼쪽 목록에서 오른쪽 클릭하거나 ⋯를 누르면 새 부서, 이름 바꾸기, 폴더 경로 복사, 보관하기가 나옵니다.
 - **부서 패널**: 흐름, 세션, 하네스, 스킬, 산출물은 오른쪽 세로 탭에 접혀 있습니다. 누르면 열리고 다시 누르면 접힙니다.
-- **테마**: 왼쪽 아래에서 Catppuccin, Tokyo Night, Gruvbox, Catppuccin Latte(밝게)를 고릅니다. 노랑은 진행 중, 초록은 완료, 빨강은 실패, 파랑은 대기입니다.
+- **테마**: 기본은 흑백이고 기기의 밝기 설정을 따릅니다. 색은 상태(노랑 진행 중, 초록 완료, 빨강 실패, 파랑 대기, 주황 답 필요)와 AI 표시에만 씁니다. 왼쪽 아래에서 흑백 어둡게, 흑백 밝게와 터미널 배색(Catppuccin, Tokyo Night, Gruvbox, Catppuccin Latte)으로 바꿀 수 있습니다.
+- **그래프**: 카드마다 AI 표시, 모델, 마지막 프롬프트, 지금 하는 일이나 보고, 작업별 상태가 나옵니다. 카드에 마우스를 올리면 이어진 세션과 선만 또렷하게 남습니다.
 - **사장에게 묻는 질문**: 프롬프트 마스터가 답을 기다리면 맨 위에 질문만 따로 나옵니다. 추천하는 답을 고르거나 직접 적어 보냅니다. 답할 것이 있는 부서는 탭, 회사 목록, 브라우저 탭 제목에도 표시됩니다.
 - **연결 그래프**: 선 하나가 실제로 오간 프롬프트입니다. 굵은 파선이 흐르면 진행 중, 가는 점선이면 대기입니다. 선의 제목을 누르면 받은 세션의 창이 그 프롬프트 자리에서 열립니다. 오른쪽에서 꺾이는 선은 한 팀원의 보고가 다른 팀원에게 전달된 경우입니다.
 - **하네스**: 목표와 규칙, 스킬 선택을 합친 것입니다. 바꾸면 버전이 올라가고 그 탭의 모든 세션에만 적용됩니다. 이전 버전으로 되돌릴 수 있습니다.
@@ -131,8 +132,9 @@ npm test      # 가짜 CLI로 전체 흐름 검사
 | `server/folders.mjs` | 작업 폴더 탐색과 검색 |
 | `server/archive.mjs` | 보관, 검증, 되살리기 |
 | `server/herdr.mjs` | herdr 소켓 |
+| `web/graph.js`, `web/marks.js` | 조직도 그래프와 AI 표시 |
 | `web/chat.js` | 팀원을 누르면 뜨는 세션 창 |
 | `web/ask.js` | 사장에게 묻는 질문 카드 |
 | `web/` | 화면 |
 
-글꼴은 [Pretendard](https://github.com/orioncactus/pretendard)이며 SIL Open Font License 1.1로 포함했습니다. 구조는 [Collie](https://github.com/AltanS/collie)를 참고했고 코드는 가져오지 않았습니다. 화면의 도면 표현은 [dimensional-drawing](https://github.com/enesozturk/dimensional-drawing)을 참고해 새로 그렸습니다.
+글꼴은 [Pretendard](https://github.com/orioncactus/pretendard)이며 SIL Open Font License 1.1로 포함했습니다. 구조는 [Collie](https://github.com/AltanS/collie)를 참고했고 코드는 가져오지 않았습니다. AI 표시의 모양은 [lobe-icons](https://github.com/lobehub/lobe-icons)(MIT)에서 가져왔으며, 각 상표의 권리는 해당 회사에 있습니다. 하네스 분해도의 도면 표현은 [dimensional-drawing](https://github.com/enesozturk/dimensional-drawing)을 참고해 새로 그렸습니다.

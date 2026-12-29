@@ -1,4 +1,5 @@
 import { act, api, h, icon, rich, STATUS, time } from './dom.js';
+import { engineName, mark } from './marks.js';
 
 const SHOWN = 30;
 const LONG = 700;
@@ -44,8 +45,8 @@ export function openChat({ dept: first, id, prompt, fileButton, onSettings, onCl
   function draw() {
     const r = role();
     if (!r) { close(); return; }
-    title.replaceChildren(h('h2', r.name), h(`em.${r.busy ? 'running' : 'idle'}`, r.busy ? '진행 중' : r.sessionId ? '쉬는 중' : '시작 전'),
-      h('small.mono', [r.engine, r.model || r.activeModel, r.effort, r.sessionId && `세션 ${r.sessionId.slice(0, 8)}`].filter(Boolean).join(' · ')));
+    title.replaceChildren(mark(r.engine), h('h2', r.name), h(`em.${r.busy ? 'running' : 'idle'}`, r.busy ? '진행 중' : r.sessionId ? '쉬는 중' : '시작 전'),
+      h('small.mono', [engineName(r.engine), r.model || r.activeModel, r.effort, r.sessionId && `세션 ${r.sessionId.slice(0, 8)}`].filter(Boolean).join(' · ')));
     input.placeholder = r.kind === 'master' ? '프롬프트 마스터에게 지시하기' : `${r.name}에게 직접 지시하기`;
     note.textContent = r.busy ? '지금 하는 일이 끝나면 이어서 처리합니다.' : dept.paused ? '부서가 멈춰 있습니다. 보내면 다시 움직입니다.' : r.kind === 'master' ? 'Enter로 보내고 Shift+Enter로 줄을 바꿉니다.' : 'Enter로 보냅니다. 결과는 프롬프트 마스터도 다음 턴에 압니다.';
     const list = dept.prompts.filter((p) => p.to === id && ['order', 'task', 'review'].includes(p.kind));

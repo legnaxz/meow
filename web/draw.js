@@ -32,12 +32,6 @@ export function sheet() {
       node.textContent = value;
       return node;
     },
-    /** 가로 치수선. from은 연장선이 시작하는 높이. */
-    dim(x1, x2, y, from, label) {
-      for (const [x, start] of [[x1, from[0]], [x2, from[1]]]) kit.line(x, start - 5, x, y - 5, 'd-ext');
-      add('line', { x1, y1: y, x2, y2: y, class: 'd-dim', 'marker-start': arrow, 'marker-end': arrow });
-      kit.text((x1 + x2) / 2, y - 6, label);
-    },
   };
   kit.clear();
   return kit;
