@@ -208,6 +208,7 @@ test('엔진마다 자료 도구를 붙이는 방식', () => {
 test('구글 드라이브: 로그인, 허용한 폴더만 읽기, 만료', async (t) => {
   let grant = 0;
   let expired = false;
+  let off = true;
   let challenge;
   const files = { root: [{ id: 'work', name: '업무', mimeType: 'application/vnd.google-apps.folder' }], work: [
     { id: 'doc1', name: '기획서', mimeType: 'application/vnd.google-apps.document' }, { id: 'f1', name: '메모.txt', mimeType: 'text/plain', size: '3' }, { id: 'f2', name: '메모.txt', mimeType: 'text/plain', size: '3' },
@@ -221,9 +222,10 @@ test('구글 드라이브: 로그인, 허용한 폴더만 읽기, 만료', async
     if (url.pathname === '/token') {
       if (expired) return send({ error: 'invalid_grant' }, 400);
       if (form.get('grant_type') === 'authorization_code' && crypto.createHash('sha256').update(form.get('code_verifier')).digest('base64url') !== challenge) return send({ error: 'bad_verifier' }, 400);
-      return send({ access_token: `t${++grant}`, refresh_token: 'r', expires_in: 3600 });
+      return send({ access_token: `t${++grant}`, refresh_token: 'r', expires_in: 3600, refresh_token_expires_in: 604799 });
     }
     if (!/^Bearer t/.test(req.headers.authorization || '')) return send({}, 401);
+    if (off) return send({ error: { message: 'disabled', errors: [{ reason: 'accessNotConfigured' }] } }, 403);
     if (url.pathname === '/about') return send({ user: { emailAddress: 'me@example.com' } });
     if (url.pathname === '/files') { const id = /'([^']+)' in parents/.exec(url.searchParams.get('q'))[1]; return send({ files: files[id] || [] }); }
     if (url.pathname === '/files/doc1/export') return send(url.searchParams.get('mimeType') === 'text/markdown' ? '# 기획' : 'docx');
@@ -240,7 +242,14 @@ test('구글 드라이브: 로그인, 허용한 폴더만 읽기, 만료', async
   challenge = start.searchParams.get('code_challenge');
   const back = (state) => fetch(`${a.base}/google/callback?${new URLSearchParams({ state, code: 'c' })}`).then((r) => r.text());
   assert.match(await back('틀림'), /만료/);
-  assert.match(await back(start.searchParams.get('state')), /연결했습니다/);
+  // Drive API가 꺼져 있으면 그 프로젝트에서 켜는 화면으로 보내고, 켜지면 이어진다.
+  const moved = await fetch(`${a.base}/google/callback?${new URLSearchParams({ state: start.searchParams.get('state'), code: 'c' })}`, { redirect: 'manual' });
+  assert.equal(moved.headers.get('location'), 'https://console.cloud.google.com/flows/enableapi?apiid=drive.googleapis.com&project=1');
+  assert.equal((await a.info()).google.connected, false);
+  off = false;
+  a.app.google.link.at = 0;
+  assert.equal((await a.call('GET', '/api/google/link')).data.state, 'connected');
+  assert.ok((await a.info()).google.expires > Date.now() + 6 * 86400_000);
   assert.match(await back(start.searchParams.get('state')), /만료/, 'state는 한 번만');
   assert.equal((await a.info()).google.account, 'me@example.com');
   assert.deepEqual((await a.call('GET', '/api/google/folders')).data, [{ id: 'work', name: '업무' }]);
@@ -276,6 +285,11 @@ test('구글 드라이브: 새로 받은 연결 파일만 찾아 로그인 화�
   fs.writeFileSync(path.join(downloads, 'client_secret_half.json'), '{"inst');
   await new Promise((r) => setTimeout(r, 1200));
   assert.equal(await state(), 'looking');
+  const seen = (await a.call('GET', '/api/google/link')).data;
+  assert.deepEqual([seen.web, seen.old.map((f) => f.name)], [true, ['client_secret_old.json']]);
+  assert.equal(new URL((await a.call('POST', '/api/google/use', { name: 'client_secret_old.json' })).data.url).searchParams.get('client_id'), '1-old.apps.googleusercontent.com');
+  assert.equal((await a.call('POST', '/api/google/use', { name: '../token' })).status, 400);
+  await a.call('POST', '/api/google/expect');
   put('client_secret_new.json', '4-new');
   await until(async () => await state() === 'login');
   assert.deepEqual(opened.map((u) => u.searchParams.get('client_id')), ['4-new.apps.googleusercontent.com']);
