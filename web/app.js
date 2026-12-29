@@ -8,7 +8,7 @@ import { exploded } from './draw.js';
 import { fileTree } from './files.js';
 import { folderField } from './folders.js';
 import { gitPanel } from './git.js';
-import { renderGraph } from './graph.js';
+import { recentList, renderGraph } from './graph.js';
 import { mark } from './marks.js';
 import { openCompany, openWizard, roleControls, ruleEditor, skillPicker } from './wizard.js';
 
@@ -146,7 +146,9 @@ function drawMain() {
   drawHead();
   drawFiles();
   drawTo();
-  view.graph.replaceChildren(renderGraph(dept, { selected: ui.selected, onSelect: openSession, onHarness: () => showPanel('harness') }));
+  const at = view.graph.querySelector('.rows')?.scrollTop || 0;
+  view.graph.replaceChildren(renderGraph(dept, { selected: ui.selected, onSelect: openSession, onHarness: () => showPanel('harness') }), recentList(dept, openSession));
+  if (at) view.graph.querySelector('.rows').scrollTop = at;
   drawPanel();
 }
 
