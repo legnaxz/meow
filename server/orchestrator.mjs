@@ -143,11 +143,11 @@ export class Orchestrator {
 
   isRunning(dept, role) { return (role ? [role] : dept.roles).some((r) => this.running.has(keyOf(dept, r.id))); }
 
-  /** 서버를 끌 때: 하던 일을 대기로 돌리고, 세션들이 멈출 때까지 잠깐 기다린다. */
+  /** 서버를 끌 때: 하던 일을 대기로 돌리고, 세션들이 멈출 때까지 기다린다. 멈추지 않는 세션은 2.5초 뒤에 강제로 끝낸다. */
   async stopAll() {
     this.closing = true;
-    for (const run of this.running.values()) { run.why = 'requeue'; run.handle?.stop(); }
-    for (let i = 0; i < 60 && this.running.size; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    for (const run of this.running.values()) { run.why = 'requeue'; run.handle?.stop(2500); }
+    for (let i = 0; i < 100 && this.running.size; i++) await new Promise((resolve) => setTimeout(resolve, 50));
   }
 
   // ── 진행 ──────────────────────────────────────

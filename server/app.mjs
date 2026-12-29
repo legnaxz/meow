@@ -462,7 +462,7 @@ export async function startApp(overrides = {}) {
           if (d.isSymbolicLink()) try { folder = fs.statSync(path.join(dir, d.name)).isDirectory(); } catch {}
           return { name: d.name.normalize('NFC'), path: path.join(query.get('path') || '', d.name), folder };
         })
-        .sort((a, b) => b.folder - a.folder || a.name.localeCompare(b.name, 'ko', { numeric: true }));
+        .sort((a, b) => b.folder - a.folder || folders.byName(a, b));
       return { entries: items.slice(0, 1000), cut: items.length > 1000 };
     },
 

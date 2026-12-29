@@ -240,14 +240,26 @@ function launch(bin, plan, cwd, env, onEvent) {
       resolve({ ok: true, text });
     });
   });
-  const kill = (signal) => { try { process.kill(-child.pid, signal); } catch {} };
+  const kill = (signal) => { try { process.kill(-child.pid, signal); return true; } catch { return false; } };
+  let ended = false;
+  let deadline = Infinity;
+  done.then(() => { ended = true; });
   return {
     done,
-    stop() {
-      if (stopped || child.exitCode !== null) return;
+    /** 끝내 달라고 하고, grace가 지나도 남은 것은 강제로 끝낸다. CLI가 띄운 프로세스까지 함께 다룬다. */
+    stop(grace = 5000) {
+      if (ended || !child.pid) return;
+      deadline = Math.min(deadline, Date.now() + grace); // 서버를 끌 때는 앞서 준 시간을 줄일 수 있다
+      if (stopped) return;
       stopped = true;
       kill('SIGTERM');
-      setTimeout(() => { if (child.exitCode === null && child.signalCode === null) kill('SIGKILL'); }, 5000).unref();
+      const watch = setInterval(() => {
+        if (kill(0)) { if (Date.now() >= deadline) kill('SIGKILL'); return; }
+        clearInterval(watch);
+        // 묶음을 벗어난 프로세스가 출력을 붙잡고 있어도 턴은 끝낸다.
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }, 50);
     },
   };
 }
