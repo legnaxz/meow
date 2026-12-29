@@ -164,7 +164,8 @@ export function openData() {
         h('div.rows', of('drive').map((s) => h('div.row', dot(s.online), h('div', h('b', s.name)), h(s.online ? 'em.on' : 'em', s.online ? '연결됨' : '끊김'), drop(s)))),
         info.me.owner && h('div.actions.start',
           g.connected && h('button', { onclick: () => pickDrive() }, '드라이브 폴더 허용하기'),
-          h('button', { onclick: () => connectGoogle() }, g.connected ? '다른 계정으로 연결' : '구글 계정 연결'),
+          !g.connected && h('button', { onclick: () => (g.client ? loginGoogle().catch((error) => toast(error.message, { error: true })) : setupGoogle()) }, '구글 연결하기'),
+          g.client && h('button', { onclick: () => setupGoogle() }, '다른 계정 쓰기'),
           (g.connected || g.problem) && h('button', { onclick: act(async () => { await api('POST', '/api/google/disconnect'); await again(); }) }, '연결 끊기')),
         info.me.owner && g.folders.length > 0 && h('p.hint', '구글 드라이브 앱이 깔려 있어 로그인 없이도 고를 수 있습니다. 이때 구글 문서와 시트의 내용은 읽지 못합니다. ', g.folders.map((f) => h('button.link', { onclick: () => addFolder(f.path) }, `${f.account} 폴더에서 고르기`)))),
       h('section', h('h3', '페어링된 컴퓨터'),
@@ -205,23 +206,42 @@ export function pickDrive(done) {
   }, { wide: true });
 }
 
-function connectGoogle() {
-  modal('구글 계정 연결', (close) => {
-    const id = h('input', { required: !info.google.client, placeholder: info.google.client ? '저장된 값을 그대로 씁니다' : '….apps.googleusercontent.com', spellcheck: false, autocomplete: 'off' });
-    const secret = h('input', { type: 'password', autocomplete: 'off', placeholder: info.google.client ? '저장된 값을 그대로 씁니다' : '' });
-    const link = (href, label) => h('a', { href, target: '_blank', rel: 'noopener' }, label);
-    return h('form.body.guide', { onsubmit: (e) => {
-      e.preventDefault();
-      const tab = window.open('', '_blank'); // 누른 순간에 열어야 팝업으로 막히지 않는다
-      act(async () => { try { const { url } = await api('POST', '/api/google/connect', { clientId: id.value, clientSecret: secret.value }); if (tab) tab.location = url; else location.href = url; close(); } catch (error) { tab?.close(); throw error; } })();
-    } },
-      h('p', '드라이브를 읽을 열쇠를 내 구글 계정에서 한 번 만들어야 합니다. 로그인 정보는 이 컴퓨터에만 저장됩니다.'),
+/** 구글 로그인 창을 연다. 끝나면 서버가 소식을 보내 열린 창이 다시 그려진다. */
+async function loginGoogle(client = {}) {
+  const tab = window.open('', '_blank'); // 누른 순간에 열어야 팝업으로 막히지 않는다
+  try {
+    const { url } = await api('POST', '/api/google/connect', client);
+    if (tab) tab.location = url; else location.href = url;
+  } catch (error) { tab?.close(); throw error; }
+}
+
+// 구글이 자기 CLI 안내에 쓰는 개인 모드 주소 그대로다. Drive API를 켜고 데스크톱 앱 클라이언트를 만든다.
+const PERSONAL = 'https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true';
+
+/** 계정마다 처음 한 번. 구글이 준 연결 파일을 받으면 그다음부터는 로그인만 한다. */
+function setupGoogle() {
+  modal('구글 연결 준비', (close) => {
+    let client = null;
+    const status = h('p.hint', { role: 'status' });
+    const login = h('button.primary', { disabled: true }, '구글에서 로그인');
+    const file = h('input', { type: 'file', accept: '.json,application/json', onchange: async () => {
+      client = null;
+      try {
+        const got = JSON.parse(await file.files[0].text());
+        if (got.installed?.client_id) client = { clientId: got.installed.client_id, clientSecret: got.installed.client_secret };
+      } catch { /* 아래에서 알린다 */ }
+      login.disabled = !client;
+      status.className = client || !file.files.length ? 'hint' : 'problem';
+      status.textContent = client ? '파일을 확인했습니다. 이제 로그인하면 됩니다.' : file.files.length ? '구글 연결 파일이 아닙니다. 유형을 데스크톱 앱으로 만든 뒤 받은 JSON 파일을 골라 주세요.' : '';
+    } });
+    return h('form.body.guide', { onsubmit: (e) => { e.preventDefault(); act(async () => { await loginGoogle(client); close(); })(); } },
+      h('p', '처음 한 번만 준비하면 다음부터는 로그인만 하면 됩니다.'),
       h('ol',
-        h('li', link('https://console.cloud.google.com/projectcreate', '구글 클라우드에서 프로젝트'), '를 만들고 ', link('https://console.cloud.google.com/apis/library/drive.googleapis.com', 'Google Drive API'), '를 켭니다.'),
-        h('li', link('https://console.cloud.google.com/auth/overview', 'Google 인증 플랫폼'), '에서 앱 이름을 정하고, 대상의 테스트 사용자에 내 이메일을 더합니다.'),
-        h('li', link('https://console.cloud.google.com/auth/clients/create', '클라이언트 만들기'), '에서 유형을 데스크톱 앱으로 골라 만든 뒤, 나온 값을 아래에 붙여 넣습니다.')),
-      h('label', '클라이언트 ID', id), h('label', '클라이언트 보안 비밀번호', secret),
-      h('p.hint', '읽기 권한만 요청합니다. 구글 앱이 테스트 상태이면 로그인이 7일마다 만료되어 다시 연결해야 합니다.'),
-      h('div.actions', h('button.primary', '구글에서 로그인')));
+        h('li', h('a', { href: PERSONAL, target: '_blank', rel: 'noopener' }, '구글 개인용 연결 페이지'), '를 드라이브를 쓰는 계정으로 열고, 유형이 데스크톱 앱인지 확인한 뒤 만듭니다.'),
+        h('li', '창을 닫기 전에 JSON 다운로드를 누릅니다. 이 파일은 다시 받을 수 없습니다.'),
+        h('li', '받은 파일을 아래에서 고르고 같은 계정으로 로그인합니다.')),
+      h('label', '구글 연결 파일', file), status,
+      h('p.hint', '드라이브 읽기 권한만 요청하고, 로그인 정보는 이 컴퓨터에만 저장합니다.'),
+      h('div.actions', h('button', { type: 'button', onclick: close }, '취소'), login));
   });
 }

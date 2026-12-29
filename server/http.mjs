@@ -83,7 +83,7 @@ export function createServer(ctx, routes) {
         let message = '구글 드라이브를 연결했습니다. 이 창을 닫고 meow로 돌아가세요.';
         try { await google.finish(url.searchParams); broadcast({ type: 'state' }); } catch (error) { message = error.message; }
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-        return res.end(`<!doctype html><meta charset="utf-8"><title>Meow</title><p style="font:16px/1.6 sans-serif;margin:20vh auto;max-width:28em">${message.replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`)}</p>`);
+        return res.end(`<!doctype html><meta charset="utf-8"><title>Meow</title><p style="font:16px/1.6 sans-serif;margin:20vh auto;max-width:28em">${message.replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`)}<br><a href="/">meow 열기</a></p>`);
       }
       const { owner, device } = access.who(req);
       if (!owner && device?.kind !== 'browser' && !(req.method === 'GET' && OPEN_FILES.has(url.pathname))) {

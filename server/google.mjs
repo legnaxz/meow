@@ -15,7 +15,7 @@ const EXPORTS = {
   drawing: { text: ['image/png', '.png'], file: ['image/png', '.png'] },
 };
 
-/** 구글 드라이브 읽기. 사용자가 만든 데스크톱 앱용 OAuth 클라이언트로 이 컴퓨터에서 직접 로그인한다. */
+/** 구글 드라이브 읽기. 사용자가 구글 개인 모드에서 만든 데스크톱 앱용 OAuth 클라이언트로 이 컴퓨터에서 직접 로그인한다. */
 export class Google {
   constructor({ stateDir, urls = {}, fetch: get = fetch }) {
     this.file = path.join(stateDir, 'google.json');
@@ -38,7 +38,7 @@ export class Google {
       this.saved = { ...this.saved, clientId: clientId.trim(), clientSecret: String(clientSecret || '').trim() };
       this.save();
     }
-    if (!this.saved.clientId) throw new Error('클라이언트 ID를 적어 주세요.');
+    if (!this.saved.clientId) throw new Error('구글 연결 파일을 먼저 골라 주세요.');
     const verifier = crypto.randomBytes(48).toString('base64url');
     this.waiting = { state: crypto.randomBytes(24).toString('hex'), verifier, redirect, until: Date.now() + 10 * 60_000 };
     return `${this.urls.auth}?${new URLSearchParams({
@@ -99,6 +99,7 @@ export class Google {
     const res = await this.fetch(`${this.urls.api}${route}?${new URLSearchParams(query)}`, { headers: { authorization: `Bearer ${await this.bearer()}` }, signal: AbortSignal.timeout(raw ? 120000 : 20000) });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
+      if (data.error?.errors?.some((e) => e.reason === 'accessNotConfigured')) throw new Error('구글 프로젝트에서 Google Drive API가 꺼져 있습니다. https://console.cloud.google.com/apis/library/drive.googleapis.com 에서 켠 뒤 몇 분 기다려 주세요.');
       throw new Error(`구글 드라이브가 거절했습니다: ${data.error?.message || res.status}`);
     }
     if (!raw) return res.json();
