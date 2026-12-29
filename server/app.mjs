@@ -9,7 +9,7 @@ import { Devices } from './devices.mjs';
 import { Git, repoFrom } from './git.mjs';
 import { Google } from './google.mjs';
 import { Tailnet } from './tailnet.mjs';
-import { expandHome, loadConfig, loginPath } from './config.mjs';
+import { expandHome, loadConfig, loginPath, renewToken, within } from './config.mjs';
 import { ENGINE_IDS, Engines } from './engines.mjs';
 import * as folders from './folders.mjs';
 import { Herdr } from './herdr.mjs';
@@ -29,10 +29,14 @@ const HERDR_STATE = { running: 'working', waiting: 'blocked', paused: 'blocked',
 
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const OWNER_ONLY = 'meow가 켜져 있는 컴퓨터에서 접속 링크로 연 화면에서만 할 수 있습니다.';
+const KEPT = new Set(); // 켜져 있는 meow의 기록 폴더. 토큰이 들어 있어 화면에서 열거나 작업 폴더로 쓸 수 없다.
+const kept = (file) => [...KEPT].some((dir) => within(file, dir));
 const bad = (message) => new HttpError(400, message);
 
 export async function startApp(overrides = {}) {
   const config = { ...loadConfig(), ...overrides };
+  KEPT.add(config.stateDir);
+  const secret = crypto.randomBytes(32);
   const engines = overrides.engines || new Engines({ PATH: await loginPath(), stateDir: config.stateDir });
   await engines.detect?.();
   const store = new Store(config.stateDir);
@@ -51,7 +55,7 @@ export async function startApp(overrides = {}) {
 
   // ── 부서가 고른 자료를 팀원 세션에 잇기 ───────────────
 
-  const dataKey = (dept, role) => crypto.createHmac('sha256', config.token).update(`data ${dept} ${role}`).digest('hex');
+  const dataKey = (dept, role) => crypto.createHmac('sha256', secret).update(`data ${dept} ${role}`).digest('hex');
 
   /** 이 팀원이 이 부서의 자료만 읽을 수 있는 토큰을 파일로 건넨다. */
   function dataFor(dept, role) {
@@ -393,6 +397,13 @@ export async function startApp(overrides = {}) {
       devices.remove(id);
       for (const res of clients) if (res.deviceId === id) res.end();
     }),
+    // 잃어버린 기기가 접속 링크까지 알아냈을 수 있을 때 쓴다. 부른 화면에는 새 쿠키를 준다.
+    'OWNER POST /api/token': (_, __, ___, me) => {
+      config.token = renewToken(config.stateDir);
+      me.renew(config.token);
+      for (const res of clients) if (!res.deviceId) res.end();
+      return { ok: true };
+    },
     'OWNER POST /api/access': (_, body) => plainErrors(() => (body.open === false ? tailnet.close(port) : tailnet.open(port))),
 
     'OWNER POST /api/data/local': (_, body) => plainErrors(() => { const s = data.addLocal(folder(body.path), body.name); broadcast({ type: 'state' }); return { key: s.id }; }),
@@ -574,7 +585,7 @@ export async function startApp(overrides = {}) {
           const params = route.method === req.method && match(route.parts, parts);
           if (params && req.method !== 'GET' && orchestrator.frozen.has(params.id)) return json(409, { error: '지금 보관하는 중인 부서입니다.' });
           if (params && route.owner && !owner) return json(403, { error: OWNER_ONLY });
-          if (params) return json(200, await route.run(params, req.method === 'GET' ? {} : await readBody(req), url.searchParams, { owner, device }));
+          if (params) return json(200, await route.run(params, req.method === 'GET' ? {} : await readBody(req), url.searchParams, { owner, device, renew: (token) => res.setHeader('set-cookie', cookieFor(req, token)) }));
         }
         return json(404, { error: '없는 주소입니다.' });
       }
@@ -610,6 +621,7 @@ export async function startApp(overrides = {}) {
   return {
     port: server.address().port, config, store, orchestrator, herdr, syncHerdr, devices, data, google, tailnet,
     async close() {
+      KEPT.delete(config.stateDir);
       clearTimeout(timer);
       clearInterval(beat);
       clearInterval(peers);
@@ -644,11 +656,13 @@ function insideOf(folders, value) {
   try { file = fs.realpathSync(path.resolve(folders[0], value || '')); } catch { throw new HttpError(404, '파일이 없습니다.'); }
   const real = folders.map((f) => { try { return fs.realpathSync(f); } catch { return null; } }).filter(Boolean);
   if (!real.some((root) => file === root || file.startsWith(root + path.sep))) throw new HttpError(403, '작업 폴더 밖의 파일은 열 수 없습니다.');
+  if (kept(file)) throw new HttpError(403, 'meow의 기록 폴더는 열 수 없습니다.');
   return { file };
 }
 
 function folder(value, create = false) {
   const dir = absolute(value);
+  if (kept(dir)) throw bad('meow의 기록 폴더는 쓸 수 없습니다. 접속 토큰이 들어 있습니다.');
   if (create) fs.mkdirSync(dir, { recursive: true });
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw bad(`폴더가 없습니다: ${dir}`);
   return path.resolve(dir);

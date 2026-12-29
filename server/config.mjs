@@ -25,9 +25,32 @@ function loadToken(stateDir) {
     const saved = fs.readFileSync(file, 'utf8').trim();
     if (saved.length >= 32) return saved;
   } catch {}
+  return renewToken(stateDir);
+}
+
+/** 접속 토큰을 새로 만든다. 앞의 접속 링크와 그 링크로 연 화면은 더 쓸 수 없다. */
+export function renewToken(stateDir) {
+  const file = path.join(stateDir, 'token');
   const token = crypto.randomBytes(24).toString('hex');
-  fs.writeFileSync(file, token, { mode: 0o600 });
+  fs.writeFileSync(`${file}.tmp`, token, { mode: 0o600 });
+  fs.renameSync(`${file}.tmp`, file);
   return token;
+}
+
+/** meow의 기록 폴더에서 팀원이 읽으면 안 되는 것. */
+export const secretFiles = (stateDir) => [...['token', 'google.json', 'devices.json'].map((n) => path.join(stateDir, n)), path.join(stateDir, 'data-keys', '**')];
+
+/** 파일이 폴더 안에 있는지. 대소문자나 한글 표기만 다른 경로, 심볼릭 링크로도 피할 수 없게 실제 폴더를 비교한다. */
+export function within(file, dir) {
+  let root;
+  try { root = fs.statSync(dir, { bigint: true }); } catch { return false; }
+  let at = path.resolve(file);
+  try { at = fs.realpathSync(at); } catch {}
+  for (;;) {
+    try { const s = fs.statSync(at, { bigint: true }); if (s.dev === root.dev && s.ino === root.ino) return true; } catch {}
+    if (path.dirname(at) === at) return false;
+    at = path.dirname(at);
+  }
 }
 
 /** 로그인 셸의 PATH. herdr나 launchd에서 시작하면 claude, codex가 PATH에 없는 경우가 많다. */

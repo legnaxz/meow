@@ -170,8 +170,11 @@ export class Devices {
         headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body && JSON.stringify(body),
       });
     } catch (error) { throw Object.assign(new Error(error.name === 'TimeoutError' ? '그 컴퓨터가 답하지 않습니다.' : '그 컴퓨터에 연결하지 못했습니다. 주소와 전원을 확인해 주세요.'), { offline: true }); }
+    const gone = () => Object.assign(new Error('그 컴퓨터의 meow가 꺼져 있거나 답하지 않습니다.'), { offline: true });
+    if (res.status >= 502 && res.status <= 504) { await res.body?.cancel().catch(() => {}); throw gone(); } // Tailscale은 열려 있고 meow만 꺼졌을 때
     if (raw && res.ok) return { bytes: await readUpTo(res, max), headers: res.headers };
-    const data = JSON.parse(String(await readUpTo(res, 5_000_000)) || '{}');
+    let data;
+    try { data = JSON.parse(String(await readUpTo(res, 5_000_000)) || '{}'); } catch { throw gone(); }
     if (!res.ok) throw Object.assign(new Error(data.error || `그 컴퓨터가 거절했습니다 (${res.status}).`), { status: res.status });
     return data;
   }

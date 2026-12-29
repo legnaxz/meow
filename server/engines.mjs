@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
+import { secretFiles } from './config.mjs';
 import { claudeSkillSetup, pathSkillSetup } from './skills.mjs';
 import { BROWSER, READ_TOOL, browserServer, canBrowse, parseProfiles } from './aside.mjs';
 
@@ -58,12 +59,12 @@ export class Engines {
       const label = ENGINES[role.engine]?.label || role.engine;
       return { stop() {}, done: Promise.resolve({ ok: false, error: engine?.problem || `${label} CLI를 찾지 못했습니다. 설치하고 로그인한 뒤 서버를 다시 시작해 주세요.` }) };
     }
-    const plan = ENGINES[role.engine].plan({ dept, role, cwd, text, skills, buildSystem, dataServer, sources, help: engine.help, asideBin: this.aside.bin, pluginDir: path.join(this.stateDir, 'plugins', dept.id, role.id) });
+    const plan = ENGINES[role.engine].plan({ dept, role, cwd, text, skills, buildSystem, dataServer, sources, secrets: secretFiles(this.stateDir), help: engine.help, asideBin: this.aside.bin, pluginDir: path.join(this.stateDir, 'plugins', dept.id, role.id) });
     return launch(engine.bin, plan, cwd, this.env, onEvent);
   }
 }
 
-export function claudePlan({ dept, role, text, skills, buildSystem, help, pluginDir, asideBin, dataServer }) {
+export function claudePlan({ dept, role, text, skills, buildSystem, help, pluginDir, asideBin, dataServer, secrets = [] }) {
   const setup = claudeSkillSetup(skills, dept.harness.skills, pluginDir);
   const args = ['-p', '--output-format', 'stream-json', '--verbose'];
   // 새 세션 번호는 직접 정한다. 환경에 다른 세션 정보가 남아 있어도 팀원끼리 섞이지 않는다.
@@ -75,7 +76,7 @@ export function claudePlan({ dept, role, text, skills, buildSystem, help, plugin
   if (help.includes('--permission-prompts')) args.push('--permission-prompts', 'none');
   if (role.effort) args.push('--effort', role.effort);
   const speed = role.speed ? { fastMode: role.speed === 'fast' } : {};
-  args.push('--settings', JSON.stringify({ ...speed, skillOverrides: setup.overrides, permissions: { deny: setup.deny } }));
+  args.push('--settings', JSON.stringify({ ...speed, skillOverrides: setup.overrides, permissions: { deny: [...setup.deny, ...secrets.map((f) => `Read(/${f})`)] } }));
   if (setup.pluginDir) args.push('--plugin-dir', setup.pluginDir);
   const own = ['Skill', ...WEB_TOOLS];
   const servers = {};
@@ -113,11 +114,11 @@ export function codexPlan({ dept, role, cwd, text, skills, buildSystem, asideBin
 }
 
 /** agy: 지시는 표준 입력의 stream-json으로 보낸다. 명령줄 길이 제한이 없고 프로세스 목록에도 남지 않는다. */
-export function agyPlan({ dept, role, cwd, text, skills, buildSystem, sources = [], home = os.homedir() }) {
+export function agyPlan({ dept, role, cwd, text, skills, buildSystem, sources = [], secrets = [], home = os.homedir() }) {
   const setup = pathSkillSetup('agy', skills, dept.harness.skills);
   // --settings의 permissions는 사용자가 저장한 전역 규칙을 통째로 대신하므로, 막아 둔 규칙은 옮겨 담는다.
   const saved = readAgyPermissions(home);
-  const permissions = { allow: [], ask: saved.ask, deny: [...saved.deny, ...setup.blocked.map((s) => `read_file(${s.path})`)] };
+  const permissions = { allow: [], ask: saved.ask, deny: [...saved.deny, ...setup.blocked.map((s) => `read_file(${s.path})`), ...secrets.map((f) => `read_file(${f.replace(/\/\*\*$/, '')})`)] };
   const settings = { artifactReviewPolicy: 'always-proceed', toolPermission: role.perm === 'exec' ? 'always-proceed' : 'request-review', permissions };
   if (role.perm === 'read') settings.agentMode = '';
   if (role.perm === 'edit') permissions.deny.push('command(*)');

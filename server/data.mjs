@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { nameFrom } from './devices.mjs';
+import { within } from './config.mjs';
 import { readJson, writeJson } from './store.mjs';
 
 export const MAX_FILE = 50_000_000;
@@ -30,8 +31,7 @@ export class Data {
   addLocal(dir, name) {
     const real = fs.realpathSync(dir);
     if (real === path.parse(real).root || real === fs.realpathSync(os.homedir())) throw new Error('홈 폴더 전체는 허용할 수 없습니다. 필요한 폴더만 골라 주세요.');
-    const state = fs.realpathSync(this.stateDir);
-    if (inside(real, state) || inside(state, real)) throw new Error('meow의 기록과 접속 토큰이 들어 있는 폴더는 허용할 수 없습니다.');
+    if (within(real, this.stateDir) || within(this.stateDir, real)) throw new Error('meow의 기록과 접속 토큰이 들어 있는 폴더는 허용할 수 없습니다.');
     const old = this.local.find((s) => s.path === real);
     if (old) return old;
     const source = { id: newId('s'), name: nameFrom(name) || path.basename(real).normalize('NFC'), path: real, shared: false };
@@ -121,8 +121,11 @@ export class Data {
       if (!words.length) throw new Error('찾을 이름을 적어 주세요.');
       const sources = input.source ? [this.pick(dept, input.source)] : this.of(dept).filter((s) => s.online);
       const out = [];
-      for (const s of sources) out.push(...await find(this.open(s.key), words, s));
-      return out.length ? out.join('\n') : '찾지 못했습니다.';
+      const missed = this.of(dept).filter((s) => !input.source && !s.online).map((s) => `${s.name}: 지금 쓸 수 없어 찾아보지 못했습니다.`);
+      let looked = 0;
+      for (const s of sources) try { out.push(...await find(this.open(s.key), words, s)); looked++; } catch (error) { missed.push(`${s.name}: 찾아보지 못했습니다. ${error.code ? '자료를 읽지 못했습니다.' : error.message}`); }
+      if (!looked) throw new Error(missed.length ? `찾아볼 수 있는 자료가 없습니다. 없다고 판단하지 말고 찾지 못했다고 보고하세요.\n${missed.join('\n')}` : '이 부서에 고른 자료가 없습니다.');
+      return [...(out.length ? out : ['이름이 맞는 파일이 없습니다.']), ...missed].join('\n');
     }
     const source = this.pick(dept, input.source);
     const at = parts(input.path);

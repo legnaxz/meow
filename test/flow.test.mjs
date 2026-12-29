@@ -24,14 +24,15 @@ async function setup(t, { delay = 10, herdr = false } = {}) {
   if (desk) t.after(() => desk.close());
   const bin = path.join(dir, 'bin');
   const cwd = path.join(dir, 'work');
+  fs.mkdirSync(path.join(dir, 'state'));
   fs.mkdirSync(bin);
   fs.mkdirSync(cwd);
   fs.symlinkSync(path.join(here, 'fake-claude.mjs'), path.join(bin, 'claude'));
   fs.symlinkSync(path.join(here, 'fake-agy.mjs'), path.join(bin, 'agy'));
   fs.symlinkSync(path.join(here, 'fake-aside.mjs'), path.join(bin, 'aside'));
-  const engines = new Engines({ PATH: `${bin}:${path.dirname(process.execPath)}`, stateDir: dir });
+  const engines = new Engines({ PATH: `${bin}:${path.dirname(process.execPath)}`, stateDir: path.join(dir, 'state') });
   Object.assign(engines.env, { FAKE_LOG: path.join(dir, 'log'), FAKE_DELAY: String(delay), CLAUDE_CONFIG_DIR: path.join(dir, 'claude') });
-  const options = { stateDir: dir, port: 0, herdrSocket: path.join(dir, 'none.sock'), token: 'a'.repeat(48), engines };
+  const options = { stateDir: path.join(dir, 'state'), port: 0, herdrSocket: path.join(dir, 'none.sock'), token: 'a'.repeat(48), engines };
   if (desk) options.stopProcess = (pid) => { for (const p of desk.panes) if (p.front?.pid === pid) p.front = null; };
   let app = await startApp(options);
   t.after(async () => { await app.close(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -346,7 +347,7 @@ test('보관 파일이 바뀌었거나 폴더가 없으면 되살리지 않는�
   const none = (await call('POST', `/api/archives/${id}/restore`, {})).data;
   assert.deepEqual([none.results[0].ok, none.left], [false, 1]);
   fs.renameSync(`${cwd}-moved`, cwd);
-  const file = path.join(dir, 'archives', id, 'archive.json');
+  const file = path.join(dir, 'state', 'archives', id, 'archive.json');
   const good = fs.readFileSync(file, 'utf8');
   fs.writeFileSync(file, good.replace('출시팀', '바꾼팀'));
   assert.equal((await call('POST', `/api/archives/${id}/restore`, {})).status, 400);

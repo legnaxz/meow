@@ -320,3 +320,48 @@ test('Tailscale: 다른 서비스의 포트를 덮어쓰지 않고, 우리가 �
   status = { ...status, CertDomains: null };
   await assert.rejects(net.open(4777), /HTTPS/);
 });
+
+test('기록 폴더는 작업 폴더로도 화면으로도 열리지 않고, 접속 토큰을 새로 만들 수 있다', async (t) => {
+  const a = await meow(t);
+  const id = await a.dept();
+  const phone = await pairPhone(a);
+  const sneaky = path.join(a.root, '링크');
+  fs.symlinkSync(a.state, sneaky);
+  for (const cwd of [a.state, path.join(a.state, 'depts'), sneaky]) assert.equal((await a.call('POST', `/api/depts/${id}/roles/coder`, { cwd }, { as: phone })).status, 400, cwd);
+  // 홈처럼 기록 폴더를 품은 폴더는 쓸 수 있어도 그 안의 기록은 열리지 않는다
+  fs.writeFileSync(path.join(a.state, 'token'), a.token);
+  assert.equal((await a.call('POST', `/api/depts/${id}/roles/coder`, { cwd: a.root }, { as: phone })).status, 200);
+  for (const [route, p] of [['file', 'state/token'], ['files', 'state'], ['file', '링크/token']]) assert.equal((await a.call('GET', `/api/depts/${id}/${route}?path=${encodeURIComponent(path.join(a.root, p))}`, null, { as: phone })).status, 403, p);
+  assert.equal((await a.call('GET', `/api/depts/${id}/files?path=${encodeURIComponent(a.root)}`, null, { as: phone })).status, 200);
+
+  assert.equal((await a.call('POST', '/api/token', {}, { as: phone })).status, 403);
+  const { cookie } = await a.call('POST', '/api/token', {});
+  assert.equal(fs.readFileSync(path.join(a.state, 'token'), 'utf8'), cookie);
+  assert.equal((await a.call('GET', '/api/state')).status, 401, '앞의 토큰은 바로 막힌다');
+  assert.equal((await a.call('GET', '/api/state', null, { as: cookie })).status, 200);
+  assert.equal((await a.call('GET', '/api/state', null, { as: phone })).status, 200, '페어링은 그대로다');
+  const plan = claudePlan({ dept: { harness: { skills: {} } }, role: { kind: 'coder', perm: 'read' }, text: '', skills: [], buildSystem: () => '', help: '', pluginDir: path.join(a.root, 'p'), secrets: ['/s/token'] }).args;
+  assert.deepEqual(JSON.parse(plan[plan.indexOf('--settings') + 1]).permissions.deny, ['Read(//s/token)']);
+});
+
+test('자료 하나가 안 되어도 나머지는 찾고, 502는 오프라인으로 본다', async (t) => {
+  const a = await meow(t);
+  const one = await a.allow('하나', { '메모.txt': 'x' });
+  const door = http.createServer((_, res) => { res.writeHead(502, { 'content-type': 'text/html' }); res.end('<html>bad gateway</html>'); });
+  await new Promise((r) => door.listen(0, '127.0.0.1', r));
+  t.after(() => door.close());
+  const url = `http://127.0.0.1:${door.address().port}`;
+  const peer = { id: 'm_0123456789abcdef', kind: 'machine', name: '맥북', url, token: 'c'.repeat(64), tokenHash: 'x', createdAt: 0, lastSeenAt: 0, shares: [{ id: 's_1', name: '둘' }] };
+  a.app.devices.list.push(peer);
+  assert.match((await a.call('POST', '/api/devices/connect', { url, code: 'ABCD2345' })).data.error, /꺼져 있거나/);
+  a.app.devices.peers.set(peer.id, { ok: true }); // 방금까지 온라인이던 컴퓨터
+  const role = { perm: 'edit' };
+  const use = (keys) => a.app.data.tool({ data: keys.map((key) => ({ key, name: '둘', type: 'device', where: '맥북' })) }, role, a.cwd, 'find_files', { query: '메모' });
+  assert.match(await use([`${peer.id}/s_1`, one.key]), /메모\.txt[\s\S]*둘: 찾아보지 못했습니다/);
+  await assert.rejects(use([`${peer.id}/s_1`]), /찾아볼 수 있는 자료가 없습니다/);
+  await a.app.devices.poll(peer);
+  const view = (await a.info()).devices[0];
+  assert.deepEqual([view.online, view.problem], [false, null]);
+  await assert.rejects(use([`${peer.id}/s_1`]), /지금 쓸 수 없어/);
+  assert.match(await use([one.key]), /메모\.txt$/);
+});

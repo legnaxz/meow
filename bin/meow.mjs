@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { loadConfig } from '../server/config.mjs';
+import { loadConfig, renewToken } from '../server/config.mjs';
 
 if (Number(process.versions.node.split('.')[0]) < 20) {
   console.error(`Node 20 이상이 필요합니다. 지금은 ${process.version}입니다.`);
@@ -78,6 +78,14 @@ const commands = {
     if (access.url) console.log(`주소: ${access.url}${kind === 'browser' ? '/pair.html' : ''}`);
     else console.log(`다른 기기의 접속이 닫혀 있습니다. ${base} 의 기기 창에서 접속을 열어 주세요.`);
   },
+  /** 접속 링크를 새로 만든다. 앞의 링크와 그 링크로 연 화면은 더 쓸 수 없다. */
+  async token() {
+    if (await health()) {
+      const res = await fetch(`${base}/api/token`, { method: 'POST', headers: { authorization: `Bearer ${config.token}` } });
+      if (!res.ok) throw new Error((await res.json()).error);
+    } else renewToken(config.stateDir);
+    console.log(`새 접속 링크 (다른 사람에게 보내지 마세요): ${base}/?token=${loadConfig().token}`);
+  },
   /** herdr 탭 안에 띄우는 상황판. 끄려면 Ctrl+C. */
   async watch() {
     const label = { idle: '대기', running: '진행 중', waiting: '지시 기다림', done: '완료', paused: '멈춤' };
@@ -86,7 +94,7 @@ const commands = {
     for (;;) {
       let screen = 'Meow 서버가 꺼져 있습니다. herdr에서 "Meow 웹 화면 열기"를 실행하세요.';
       try {
-        const res = await fetch(`${base}/api/depts/${encodeURIComponent(process.argv[3] || '')}`, { headers: { authorization: `Bearer ${config.token}` }, signal: AbortSignal.timeout(3000) });
+        const res = await fetch(`${base}/api/depts/${encodeURIComponent(process.argv[3] || '')}`, { headers: { authorization: `Bearer ${loadConfig().token}` }, signal: AbortSignal.timeout(3000) });
         if (res.status === 404) return console.log('지워진 부서입니다.');
         const dept = await res.json();
         screen = [`${plain(dept.name)}  ${dept.ask && !dept.paused ? '답 필요' : label[dept.status]}  하네스 v${dept.harness.version}`, plain(dept.goal), ...(dept.ask?.questions || []).map((q) => `? ${plain(q.question)}`), '', ...dept.roles.filter((r) => r.enabled).map((r) => `${r.busy ? '●' : '○'} ${plain(r.name)}  ${plain(r.activity)}`), '', `지시는 웹 화면에서: ${base}`].join('\n');
@@ -100,7 +108,7 @@ const commands = {
 
 const command = commands[process.argv[2] || 'open'];
 if (!command) {
-  console.error('사용법: meow [open|start|stop|status|run|pair]');
+  console.error('사용법: meow [open|start|stop|status|run|pair|token]');
   process.exit(1);
 }
 await command();

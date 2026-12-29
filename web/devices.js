@@ -54,7 +54,8 @@ export function openDevices() {
     !info.devices.length && h('p.hint', '아직 페어링한 기기가 없습니다.'),
     info.me.owner && h('div.actions.start',
       h('button.primary', { onclick: act(() => invite('browser')) }, '휴대폰·브라우저 추가'),
-      h('button', { onclick: () => addMachine() }, '컴퓨터 추가')),
+      h('button', { onclick: () => addMachine() }, '컴퓨터 추가'),
+      h('button', { onclick: renewLink }, '접속 링크 새로 만들기')),
   ]);
 }
 
@@ -89,12 +90,20 @@ function rename(d) {
   });
 }
 
+const renew = () => api('POST', '/api/token');
+const renewLink = () => confirmBox('접속 링크 새로 만들기', '앞의 접속 링크는 더 쓸 수 없고, 그 링크로 연 다른 화면은 닫힙니다. 이 화면과 페어링된 기기는 그대로 쓸 수 있습니다.', '새로 만들기', async () => { await renew(); toast('접속 링크를 새로 만들었습니다.'); });
+
 function unpair(d) {
   const self = d.id === info.me.device;
-  confirmBox('페어링 끊기', self ? '이 기기에서 meow를 더 볼 수 없습니다. 다시 쓰려면 새 코드가 필요합니다.' : `"${d.name}"에서 meow에 더 들어올 수 없습니다.${d.kind === 'machine' ? ' 그 컴퓨터의 폴더를 쓰던 부서도 더 읽을 수 없습니다.' : ''}`, '끊기', async () => {
+  const lost = h('input', { type: 'checkbox', checked: true });
+  const box = confirmBox('페어링 끊기', self ? '이 기기에서 meow를 더 볼 수 없습니다. 다시 쓰려면 새 코드가 필요합니다.' : `"${d.name}"에서 meow에 더 들어올 수 없습니다.${d.kind === 'machine' ? ' 그 컴퓨터의 폴더를 쓰던 부서도 더 읽을 수 없습니다.' : ''}`, '끊기', async () => {
     await api('DELETE', `/api/devices/${d.id}`);
-    if (self) location.reload(); else await again();
+    if (self) return location.reload();
+    if (lost.isConnected && lost.checked) await renew();
+    await again();
   });
+  // 지시할 수 있던 기기는 셸을 쓰는 팀원을 통해 접속 링크를 알아냈을 수도 있다.
+  if (d.kind === 'browser' && !self) box.querySelector('.actions').before(h('label.check', { style: 'margin-top:14px' }, lost, '접속 링크도 새로 만들기 (잃어버린 기기라면 꼭 켜 두세요)'));
 }
 
 async function invite(kind) {
