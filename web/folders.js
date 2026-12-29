@@ -9,7 +9,7 @@ export function folderField({ value = '', placeholder, required, start, onchange
   return { input, node: h('span.pick', input, button) };
 }
 
-function pickFolder(start, done) {
+export function pickFolder(start, done) {
   modal('작업 폴더 찾기', (close) => {
     let view = null;
     let run = 0;

@@ -4,7 +4,12 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Archives } from './archive.mjs';
-import { expandHome, loadConfig, loginPath } from './config.mjs';
+import { Data, driveFolders, listLocal, readLocal } from './data.mjs';
+import { Devices } from './devices.mjs';
+import { Git, repoFrom } from './git.mjs';
+import { Google } from './google.mjs';
+import { Tailnet } from './tailnet.mjs';
+import { expandHome, loadConfig, loginPath, renewToken, within } from './config.mjs';
 import { ENGINE_IDS, Engines } from './engines.mjs';
 import * as folders from './folders.mjs';
 import { Herdr } from './herdr.mjs';
@@ -16,14 +21,22 @@ import { Store, newId } from './store.mjs';
 
 const WEB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
 const CLI = path.join(WEB, '..', 'bin', 'meow.mjs');
+const DATA_MCP = path.join(WEB, '..', 'server', 'data-mcp.mjs');
+// 페어링하기 전에도 열리는 화면. 여기에는 회사나 부서의 내용이 없다.
+const OPEN_FILES = new Set(['/pair.html', '/pair.js', '/style.css', '/connect.css', '/theme.js', '/fonts/PretendardVariable.woff2']);
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
 const HERDR_STATE = { running: 'working', waiting: 'blocked', paused: 'blocked', done: 'idle', idle: 'idle' };
 
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
+const OWNER_ONLY = 'meow가 켜져 있는 컴퓨터에서 접속 링크로 연 화면에서만 할 수 있습니다.';
+const KEPT = new Set(); // 켜져 있는 meow의 기록 폴더. 토큰이 들어 있어 화면에서 열거나 작업 폴더로 쓸 수 없다.
+const kept = (file) => [...KEPT].some((dir) => within(file, dir));
 const bad = (message) => new HttpError(400, message);
 
 export async function startApp(overrides = {}) {
   const config = { ...loadConfig(), ...overrides };
+  KEPT.add(config.stateDir);
+  const secret = crypto.randomBytes(32);
   const engines = overrides.engines || new Engines({ PATH: await loginPath(), stateDir: config.stateDir });
   await engines.detect?.();
   const store = new Store(config.stateDir);
@@ -32,7 +45,29 @@ export async function startApp(overrides = {}) {
   const reported = new Map();
   const broadcast = (message) => { for (const res of clients) res.write(`data: ${JSON.stringify(message)}\n\n`); };
   const emit = (dept) => { broadcast({ type: 'dept', id: dept.id }); reportHerdr(dept); };
-  const orchestrator = new Orchestrator({ store, engines, emit });
+  const devices = new Devices({ stateDir: config.stateDir, onChange: () => broadcast({ type: 'state' }) });
+  const google = new Google({ stateDir: config.stateDir, urls: config.googleUrls });
+  const data = new Data({ stateDir: config.stateDir, devices, google });
+  const tailnet = config.tailnet || new Tailnet({ PATH: engines.env?.PATH, publicUrl: config.publicUrl });
+  const git = new Git(engines.env || process.env);
+  const orchestrator = new Orchestrator({ store, engines, emit, dataFor });
+  let port = config.port;
+
+  // ── 부서가 고른 자료를 팀원 세션에 잇기 ───────────────
+
+  const dataKey = (dept, role) => crypto.createHmac('sha256', secret).update(`data ${dept} ${role}`).digest('hex');
+
+  /** 이 팀원이 이 부서의 자료만 읽을 수 있는 토큰을 파일로 건넨다. */
+  function dataFor(dept, role) {
+    const sources = data.of(dept).filter((s) => !s.gone);
+    if (!sources.length) return null;
+    const dir = path.join(config.stateDir, 'data-keys');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const file = path.join(dir, `${dept.id}-${role.id}.json`);
+    const host = ['0.0.0.0', '::', '127.0.0.1', 'localhost'].includes(config.host) ? '127.0.0.1' : config.host;
+    fs.writeFileSync(file, JSON.stringify({ url: `http://${host}:${port}/data/v1/${dept.id}/${role.id}`, token: dataKey(dept.id, role.id) }), { mode: 0o600 });
+    return { sources, server: { command: process.execPath, args: [DATA_MCP, file] } };
+  }
 
   // ── herdr 동기화: 스페이스는 회사, 탭은 부서 ──────────
 
@@ -103,6 +138,7 @@ export async function startApp(overrides = {}) {
       herdr: { connected: herdr.connected },
       engines: engines.list(),
       aside: { ok: Boolean(engines.aside?.bin), profiles: engines.aside?.profiles || [] },
+      devices: { online: devices.view().filter((d) => d.online).length, total: devices.list.length },
       presets: { roles: ROLE_PRESETS, rules: RULE_PRESETS, perms: PERMS },
       archives: archives.list(),
       companies: store.companies.map((c) => {
@@ -249,7 +285,7 @@ export async function startApp(overrides = {}) {
 
     'GET /api/depts/:id': ({ id }) => {
       const dept = deptOf(id);
-      return { ...dept, ask: askOf(dept), cwd: cwdOf(dept), roots: rootsOf(dept), openSessions: openSessions(allPanes().filter((p) => p.tabId === dept.herdrTabId)), roles: dept.roles.map((r) => ({ ...r, busy: orchestrator.isRunning(dept, r) })) };
+      return { ...dept, ask: askOf(dept), data: data.of(dept), cwd: cwdOf(dept), roots: rootsOf(dept), openSessions: openSessions(allPanes().filter((p) => p.tabId === dept.herdrTabId)), roles: dept.roles.map((r) => ({ ...r, busy: orchestrator.isRunning(dept, r) })) };
     },
 
     'DELETE /api/depts/:id': async ({ id }) => {
@@ -258,6 +294,7 @@ export async function startApp(overrides = {}) {
       orchestrator.interrupt(dept, 'cancel');
       store.removeDept(id);
       fs.rmSync(path.join(config.stateDir, 'plugins', id), { recursive: true, force: true });
+      for (const role of dept.roles) fs.rmSync(path.join(config.stateDir, 'data-keys', `${id}-${role.id}.json`), { force: true });
       broadcast({ type: 'state' });
     },
 
@@ -341,6 +378,64 @@ export async function startApp(overrides = {}) {
       orchestrator.restartRole(dept, role);
     },
 
+    // ── 기기와 데이터 영역 ─────────────────────────
+
+    'GET /api/devices': async (_, __, query, me) => {
+      if (query.has('fresh')) await Promise.all([tailnet.refresh(port), devices.pollAll()]);
+      return {
+        me: { ...devices.me, owner: me.owner, device: me.device?.id || null }, access: tailnet.info, devices: devices.view(), sources: data.sources(),
+        google: { ...google.view(), folders: me.owner ? driveFolders() : [] },
+        pending: devices.pending && me.owner ? { kind: devices.pending.kind, until: devices.pending.until } : null,
+      };
+    },
+    'OWNER POST /api/devices/code': (_, body) => ({ ...devices.issue(body.kind), url: tailnet.info.url }),
+    'OWNER DELETE /api/devices/code': () => devices.cancel(),
+    'OWNER POST /api/devices/connect': (_, body) => plainErrors(async () => ({ id: (await devices.connect({ url: text(body.url, '주소', 300), code: text(body.code, '코드', 40), publicUrl: tailnet.info.url })).id })),
+    'OWNER POST /api/devices/:id': ({ id }, body) => plainErrors(() => { devices.rename(id, body.name); broadcast({ type: 'state' }); }),
+    'DELETE /api/devices/:id': ({ id }, _, __, me) => plainErrors(() => {
+      if (!me.owner && me.device.id !== id) throw new HttpError(403, OWNER_ONLY);
+      devices.remove(id);
+      for (const res of clients) if (res.deviceId === id) res.end();
+    }),
+    // 잃어버린 기기가 접속 링크까지 알아냈을 수 있을 때 쓴다. 부른 화면에는 새 쿠키를 준다.
+    'OWNER POST /api/token': (_, __, ___, me) => {
+      config.token = renewToken(config.stateDir);
+      me.renew(config.token);
+      for (const res of clients) if (!res.deviceId) res.end();
+      return { ok: true };
+    },
+    'OWNER POST /api/access': (_, body) => plainErrors(() => (body.open === false ? tailnet.close(port) : tailnet.open(port))),
+
+    'OWNER POST /api/data/local': (_, body) => plainErrors(() => { const s = data.addLocal(folder(body.path), body.name); broadcast({ type: 'state' }); return { key: s.id }; }),
+    'OWNER POST /api/data/drive': (_, body) => plainErrors(() => { const s = data.addDrive(String(body.folder || ''), body.name); broadcast({ type: 'state' }); return { key: s.id }; }),
+    'OWNER POST /api/data/:id/share': ({ id }, body) => plainErrors(() => { data.share(id, body.shared === true); broadcast({ type: 'state' }); }),
+    'OWNER DELETE /api/data/:id': ({ id }) => plainErrors(() => { data.remove(id); broadcast({ type: 'state' }); }),
+
+    'OWNER POST /api/google/connect': (_, body) => plainErrors(() => ({ url: google.begin(body, `http://127.0.0.1:${port}/google/callback`) })),
+    'OWNER POST /api/google/disconnect': async () => { await google.disconnect(); broadcast({ type: 'state' }); },
+    'OWNER GET /api/google/folders': (_, __, query) => plainErrors(() => { const id = query.get('id') || 'root'; if (!/^[\w-]{4,200}$/.test(id)) throw bad('폴더가 올바르지 않습니다.'); return google.folders(id); }),
+
+    'POST /api/depts/:id/data': ({ id }, body) => {
+      const dept = deptOf(id);
+      const known = new Map([...data.of(dept), ...data.sources()].map((s) => [s.key, s]));
+      if (!Array.isArray(body.keys) || body.keys.length > 50 || body.keys.some((k) => !known.has(k))) throw bad('허용 목록에 있는 자료만 고를 수 있습니다.');
+      dept.data = [...new Set(body.keys)].map((k) => { const { key, type, name, where } = known.get(k); return { key, type, name, where }; });
+      orchestrator.touch(dept);
+    },
+
+    'GET /api/repos': () => git.repos(),
+    'POST /api/depts/:id/git': ({ id }, body) => {
+      const dept = deptOf(id);
+      const next = { ...dept.git };
+      if (body.repo !== undefined) { next.repo = repoFrom(body.repo); if (next.repo === null) throw bad('저장소는 소유자/이름이나 GitHub 주소로 적어 주세요.'); }
+      if (body.graph !== undefined) next.graph = body.graph === true;
+      dept.git = next;
+      orchestrator.touch(dept);
+    },
+    'GET /api/depts/:id/git': async ({ id }) => ({ ...await git.info(cwdOf(deptOf(id))), ...deptOf(id).git }),
+    'GET /api/depts/:id/commits': ({ id }) => plainErrors(() => git.graph(cwdOf(deptOf(id)), deptOf(id).git?.repo)),
+    'POST /api/depts/:id/fetch': ({ id }) => plainErrors(() => git.fetch(cwdOf(deptOf(id)))),
+
     'GET /api/folders': (_, __, query) => folders.browse(query.get('path') ? absolute(query.get('path')) : '', { hidden: query.has('hidden') }),
     'GET /api/folders/search': (_, __, query) => folders.search(String(query.get('q') || '').slice(0, 200), query.get('root') ? absolute(query.get('root')) : ''),
     'GET /api/folders/places': () => folders.places([
@@ -383,14 +478,50 @@ export async function startApp(overrides = {}) {
     },
   };
   const table = Object.entries(routes).map(([key, run]) => {
-    const [method, pattern] = key.split(' ');
-    return { method, parts: pattern.split('/'), run };
+    const owner = key.startsWith('OWNER ');
+    const [method, pattern] = key.replace('OWNER ', '').split(' ');
+    return { method, owner, parts: pattern.split('/'), run };
   });
 
   // ── HTTP ─────────────────────────────────────────
 
   const hosts = new Set(['127.0.0.1', 'localhost', '[::1]', ...config.allowedHosts]);
   const hostName = (value) => String(value || '').replace(/:\d+$/, '');
+
+  const canServe = (host) => hosts.has(host) || (tailnet.info.url && host === new URL(tailnet.info.url).hostname);
+  const cookieFor = (req, token) => `meow=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000${/^https/.test(req.headers['x-forwarded-proto'] || '') ? '; Secure' : ''}`;
+
+  /** 페어링된 컴퓨터가 부르는 곳. 공유한 폴더의 목록과 파일만 읽을 수 있다. */
+  async function peerRoute(req, res, url, json, bearer) {
+    const device = devices.who(bearer);
+    if (device?.kind !== 'machine') return json(401, { error: '페어링이 끊어졌습니다.' });
+    devices.seen(device);
+    const call = `${req.method} ${url.pathname}`;
+    if (call === 'GET /peer/v1/hello') return json(200, { id: devices.me.id, name: devices.me.name, shares: data.shares() });
+    if (call === 'DELETE /peer/v1/link') return json(200, void devices.remove(device.id, { tell: false }));
+    const share = data.local.find((s) => s.shared && s.id === url.searchParams.get('share'));
+    if (!share) return json(404, { error: '공유하지 않는 폴더입니다.' });
+    try {
+      if (call === 'GET /peer/v1/files') return json(200, listLocal(share.path, url.searchParams.get('path')));
+      if (call === 'GET /peer/v1/file') {
+        const { bytes } = readLocal(share.path, url.searchParams.get('path'));
+        res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment', 'cache-control': 'no-store', 'content-length': bytes.length });
+        return res.end(bytes);
+      }
+    } catch (error) { return json(400, { error: error.code ? '파일을 읽지 못했습니다.' : error.message }); }
+    return json(404, { error: '없는 주소입니다.' });
+  }
+
+  /** 이 부서의 팀원 세션이 자료를 읽는 곳. */
+  async function dataRoute(req, url, json, bearer) {
+    const [, , , deptId, roleId, rest] = url.pathname.split('/');
+    if (req.method !== 'POST' || rest !== undefined || !same(bearer || '', dataKey(deptId, roleId))) return json(401, { error: '이 자료를 읽을 권한이 없습니다.' });
+    const dept = store.depts.get(deptId);
+    const role = dept?.roles.find((r) => r.id === roleId && r.enabled);
+    if (!role) return json(404, { error: '부서나 팀원이 없습니다.' });
+    const body = await readBody(req);
+    try { return json(200, { text: await data.tool(dept, role, role.cwd || cwdOf(dept), String(body.tool), body.input || {}) }); } catch (error) { return json(400, { error: error.code ? '자료를 읽지 못했습니다.' : error.message }); }
+  }
 
   const server = http.createServer(async (req, res) => {
     const json = (status, value) => { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(value ?? { ok: true })); };
@@ -399,18 +530,40 @@ export async function startApp(overrides = {}) {
       res.setHeader('referrer-policy', 'no-referrer');
       res.setHeader('content-security-policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'");
       // 이 서버는 명령을 실행할 수 있다. 다른 웹사이트가 브라우저를 통해 부르지 못하게 막는다.
-      if (!hosts.has(hostName(req.headers.host))) return json(403, { error: '허용되지 않은 주소입니다.' });
+      if (!canServe(hostName(req.headers.host))) return json(403, { error: '허용되지 않은 주소입니다.' });
       const url = new URL(req.url, `http://${req.headers.host}`);
       if (req.method !== 'GET' && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) return json(403, { error: '다른 사이트의 요청은 받지 않습니다.' });
 
       if (url.pathname === '/' && url.searchParams.has('token')) {
         if (!same(url.searchParams.get('token'), config.token)) return json(401, { error: '접속 링크가 올바르지 않습니다.' });
-        res.writeHead(302, { location: '/', 'set-cookie': `meow=${config.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000` });
+        res.writeHead(302, { location: '/', 'set-cookie': cookieFor(req, config.token) });
         return res.end();
       }
       const cookie = /(?:^|;\s*)meow=([0-9a-f]+)/.exec(req.headers.cookie || '')?.[1];
       const bearer = /^Bearer (.+)$/.exec(req.headers.authorization || '')?.[1];
-      if (!same(cookie || bearer || '', config.token)) {
+      if (url.pathname.startsWith('/peer/v1/')) return await peerRoute(req, res, url, json, bearer);
+      if (url.pathname.startsWith('/data/v1/')) return await dataRoute(req, url, json, bearer);
+      if (req.method === 'POST' && url.pathname === '/api/pair') {
+        const body = await readBody(req);
+        try {
+          if (body.kind === 'machine') return json(200, devices.claimMachine(body));
+          const { token } = devices.claimBrowser(body);
+          res.setHeader('set-cookie', cookieFor(req, token));
+          return json(200);
+        } catch (error) { return json(400, { error: error.message }); }
+      }
+      // 구글에서 돌아오는 주소. 다른 사이트를 거쳐 오므로 쿠키 대신 한 번만 쓰는 state로 확인한다.
+      if (req.method === 'GET' && url.pathname === '/google/callback') {
+        let message = '구글 드라이브를 연결했습니다. 이 창을 닫고 meow로 돌아가세요.';
+        try { await google.finish(url.searchParams); broadcast({ type: 'state' }); } catch (error) { message = error.message; }
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+        return res.end(`<!doctype html><meta charset="utf-8"><title>Meow</title><p style="font:16px/1.6 sans-serif;margin:20vh auto;max-width:28em">${message.replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`)}</p>`);
+      }
+      const owner = same(cookie || bearer || '', config.token);
+      const device = owner ? null : devices.who(cookie || bearer);
+      if (!owner && device?.kind !== 'browser' && !(req.method === 'GET' && OPEN_FILES.has(url.pathname))) {
+        // 다른 기기에서 처음 열었으면 페어링 화면으로 보낸다.
+        if (url.pathname === '/' && !hosts.has(hostName(req.headers.host))) { res.writeHead(302, { location: '/pair.html' }); return res.end(); }
         if (url.pathname.startsWith('/api/')) return json(401, { error: '접속 링크로 다시 열어 주세요.' });
         res.writeHead(401, { 'content-type': 'text/html; charset=utf-8' });
         return res.end('<!doctype html><meta charset="utf-8"><title>Meow</title><p style="font:16px/1.6 sans-serif;margin:20vh auto;max-width:28em">herdr에서 "Meow 웹 화면 열기"를 실행하거나, meow 폴더에서 <code>scripts/meow.sh open</code>을 실행해 접속해 주세요.</p>');
@@ -421,7 +574,9 @@ export async function startApp(overrides = {}) {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
         res.write('retry: 1500\n\n');
         clients.add(res);
-        req.on('close', () => clients.delete(res));
+        res.deviceId = device?.id;
+        if (device) devices.opened(device.id, 1);
+        req.on('close', () => { clients.delete(res); if (device) devices.opened(device.id, -1); });
         return;
       }
       if (url.pathname.startsWith('/api/')) {
@@ -429,7 +584,8 @@ export async function startApp(overrides = {}) {
         for (const route of table) {
           const params = route.method === req.method && match(route.parts, parts);
           if (params && req.method !== 'GET' && orchestrator.frozen.has(params.id)) return json(409, { error: '지금 보관하는 중인 부서입니다.' });
-          if (params) return json(200, await route.run(params, req.method === 'GET' ? {} : await readBody(req), url.searchParams));
+          if (params && route.owner && !owner) return json(403, { error: OWNER_ONLY });
+          if (params) return json(200, await route.run(params, req.method === 'GET' ? {} : await readBody(req), url.searchParams, { owner, device, renew: (token) => res.setHeader('set-cookie', cookieFor(req, token)) }));
         }
         return json(404, { error: '없는 주소입니다.' });
       }
@@ -447,16 +603,29 @@ export async function startApp(overrides = {}) {
   engines.loadModels?.().then(() => broadcast({ type: 'state' }), (error) => console.error(error));
   await syncHerdr();
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(config.port, config.host, resolve); });
+  port = server.address().port;
+  tailnet.refresh(port).then(() => broadcast({ type: 'state' }), (error) => console.error(error));
+  devices.pollAll().catch((error) => console.error(error));
+  const peers = setInterval(() => {
+    devices.pollAll().catch((error) => console.error(error));
+    const online = JSON.stringify(devices.view().map((d) => d.online)); // 소식이 끊긴 기기는 시간이 지나면 오프라인이 된다
+    if (online !== lastOnline) { lastOnline = online; broadcast({ type: 'state' }); }
+  }, 20000);
+  const doors = setInterval(() => { tailnet.refresh(port).catch((error) => console.error(error)); }, 300000);
+  let lastOnline = '';
   let timer;
   const loop = async () => { try { await syncHerdr(); } catch (error) { console.error(error); } timer = setTimeout(loop, 2000); };
   timer = setTimeout(loop, 2000);
   const beat = setInterval(() => { for (const res of clients) res.write(': \n\n'); }, 25000);
 
   return {
-    port: server.address().port, config, store, orchestrator, herdr, syncHerdr,
+    port: server.address().port, config, store, orchestrator, herdr, syncHerdr, devices, data, google, tailnet,
     async close() {
+      KEPT.delete(config.stateDir);
       clearTimeout(timer);
       clearInterval(beat);
+      clearInterval(peers);
+      clearInterval(doors);
       await orchestrator.stopAll();
       store.flushAll();
       for (const res of clients) res.end();
@@ -487,11 +656,13 @@ function insideOf(folders, value) {
   try { file = fs.realpathSync(path.resolve(folders[0], value || '')); } catch { throw new HttpError(404, '파일이 없습니다.'); }
   const real = folders.map((f) => { try { return fs.realpathSync(f); } catch { return null; } }).filter(Boolean);
   if (!real.some((root) => file === root || file.startsWith(root + path.sep))) throw new HttpError(403, '작업 폴더 밖의 파일은 열 수 없습니다.');
+  if (kept(file)) throw new HttpError(403, 'meow의 기록 폴더는 열 수 없습니다.');
   return { file };
 }
 
 function folder(value, create = false) {
   const dir = absolute(value);
+  if (kept(dir)) throw bad('meow의 기록 폴더는 쓸 수 없습니다. 접속 토큰이 들어 있습니다.');
   if (create) fs.mkdirSync(dir, { recursive: true });
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw bad(`폴더가 없습니다: ${dir}`);
   return path.resolve(dir);

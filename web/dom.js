@@ -64,7 +64,7 @@ export function modal(title, content, { wide = false } = {}) {
 }
 
 export function confirmBox(title, message, label, run) {
-  modal(title, (close) => h('div.body', h('p', message), h('div.actions', h('button', { onclick: close }, '취소'), h('button.primary', { onclick: act(async () => { await run(); close(); }) }, label))));
+  return modal(title, (close) => h('div.body', h('p', message), h('div.actions', h('button', { onclick: close }, '취소'), h('button.primary', { onclick: act(async () => { await run(); close(); }) }, label))));
 }
 
 /** 보고서에 자주 나오는 마크다운만 그린다: 제목, 목록, 코드, 굵게. */

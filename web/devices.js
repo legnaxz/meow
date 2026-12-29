@@ -1,0 +1,227 @@
+import { act, api, confirmBox, h, icon, menu, modal, toast } from './dom.js';
+import { pickFolder } from './folders.js';
+import { qrSvg } from './qr.js';
+
+let open = null; // 지금 열린 창 { kind, box, draw }
+let info = null;
+
+const load = async (fresh) => { info = await api('GET', `/api/devices${fresh ? '?fresh=1' : ''}`); return info; };
+const KIND = { browser: '휴대폰·브라우저', machine: '컴퓨터' };
+
+/** 왼쪽 아래에 놓는 버튼 두 개. */
+export const deviceButtons = (state) => [
+  h('button', { onclick: openDevices }, state.devices.total ? `기기 ${state.devices.online}/${state.devices.total} 온라인` : '기기 추가'),
+  h('button', { onclick: openData }, '데이터 영역'),
+];
+
+/** 서버에서 새 소식이 왔을 때 열린 창을 다시 그린다. */
+export function devicesChanged() {
+  if (open?.box.isConnected) load().then(() => open?.draw(), () => {});
+}
+
+function show(kind, title, render) {
+  const body = h('div.body.connect', { 'aria-live': 'off' }, h('p.hint', '불러오는 중입니다.'));
+  const box = modal(title, () => body, { wide: true });
+  open = { kind, box, draw: () => body.replaceChildren(...render().flat(Infinity).filter(Boolean)) };
+  const mine = open;
+  const fail = (error) => { if (mine.box.isConnected && !info) body.replaceChildren(h('p.problem', error.message)); };
+  load().then(mine.draw, fail).then(() => load(true)).then(() => { if (mine.box.isConnected) mine.draw(); }, fail);
+}
+
+const again = async () => { await load(); open?.draw(); };
+const ago = (at) => {
+  const m = Math.floor((Date.now() - at) / 60000);
+  return m < 1 ? '방금 전' : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.floor(m / 60)}시간 전` : `${Math.floor(m / 1440)}일 전`;
+};
+const dot = (on) => h(`i.dot${on ? '.on' : ''}`, { 'aria-hidden': 'true' });
+const localOnly = () => !info.me.owner && h('p.hint', '기기와 폴더를 더하거나 빼는 일은 meow가 켜져 있는 컴퓨터에서만 할 수 있습니다.');
+
+// ── 기기 ───────────────────────────────────
+
+export function openDevices() {
+  show('devices', '기기', () => [
+    localOnly(),
+    access(),
+    h('h5', '페어링된 기기'),
+    h('div.rows',
+      h('div.row', dot(true), h('div', h('b', info.me.name), h('small', info.me.owner ? '이 컴퓨터' : 'meow가 켜져 있는 컴퓨터')), h('em.on', '온라인'), info.me.owner && more([['이름 바꾸기', () => rename(info.me)]], info.me.name)),
+      info.devices.map((d) => h('div.row', dot(d.online),
+        h('div', h('b', d.name), h('small', `${KIND[d.kind]}${d.id === info.me.device ? ' · 지금 이 기기' : ''}${d.kind === 'machine' && d.reachable ? ` · 공유 폴더 ${d.shares.length}개` : ''}`),
+          d.problem && h('small.problem', d.problem),
+          d.kind === 'machine' && !d.reachable && h('small', '그 컴퓨터가 다른 기기의 접속을 열지 않아 폴더는 볼 수 없습니다. 접속을 연 뒤 다시 페어링하세요.')),
+        h(d.online ? 'em.on' : 'em', d.online ? '온라인' : `오프라인 · ${ago(d.lastSeenAt)}`),
+        (info.me.owner || d.id === info.me.device) && more([info.me.owner && ['이름 바꾸기', () => rename(d)], ['페어링 끊기', () => unpair(d)]], d.name)))),
+    !info.devices.length && h('p.hint', '아직 페어링한 기기가 없습니다.'),
+    info.me.owner && h('div.actions.start',
+      h('button.primary', { onclick: act(() => invite('browser')) }, '휴대폰·브라우저 추가'),
+      h('button', { onclick: () => addMachine() }, '컴퓨터 추가'),
+      h('button', { onclick: renewLink }, '접속 링크 새로 만들기')),
+  ]);
+}
+
+const more = (items, name) => h('button.icon', { 'aria-label': `${name} 메뉴`, 'aria-haspopup': 'menu', onclick: (e) => popup(e, items) }, icon('more'));
+/** 메뉴는 문서에 붙으므로, 창 위에 보이도록 열린 창 안으로 옮긴다. */
+function popup(event, items) {
+  menu(event, items);
+  const box = [...document.querySelectorAll('.menu')].pop();
+  open.box.append(box);
+  box.firstChild.focus();
+}
+
+function access() {
+  const a = info.access;
+  const say = {
+    open: ['다른 기기에서 여는 주소', h('p.mono', h('a', { href: a.url, target: '_blank', rel: 'noopener' }, a.url)), a.fixed ? null : h('p.hint', '같은 Tailscale 계정의 기기에서만 열립니다. 인터넷에는 공개되지 않습니다.')],
+    closed: ['다른 기기의 접속이 닫혀 있습니다', h('p.hint', '열면 같은 Tailscale 계정의 기기에서 이 meow에 들어올 수 있습니다. 들어와도 페어링하기 전에는 아무것도 볼 수 없습니다.')],
+    'no-https': ['Tailscale에서 HTTPS를 켜야 합니다', h('p.hint', h('a', { href: 'https://login.tailscale.com/admin/dns', target: '_blank', rel: 'noopener' }, 'Tailscale 관리 화면의 DNS'), '에서 HTTPS Certificates를 켠 뒤 이 창을 다시 열어 주세요.')],
+    off: ['Tailscale이 꺼져 있습니다', h('p.hint', 'Tailscale을 켜고 로그인한 뒤 이 창을 다시 열어 주세요.')],
+    missing: ['Tailscale이 필요합니다', h('p.hint', '다른 기기에서 안전하게 열려면 이 컴퓨터와 그 기기에 ', h('a', { href: 'https://tailscale.com/download', target: '_blank', rel: 'noopener' }, 'Tailscale'), '을 설치하고 같은 계정으로 로그인해 주세요.')],
+    unknown: ['접속 상태를 확인하는 중입니다'],
+  }[a.state];
+  return h('section.access', h('div', h('b', say[0]), say.slice(1)),
+    info.me.owner && a.state === 'closed' && h('button.primary', { onclick: act(async () => { await api('POST', '/api/access', { open: true }); await again(); }) }, '접속 열기'),
+    info.me.owner && a.state === 'open' && a.ours && h('button', { onclick: act(async () => { await api('POST', '/api/access', { open: false }); await again(); }) }, '접속 닫기'));
+}
+
+function rename(d) {
+  modal('기기 이름 바꾸기', (close) => {
+    const name = h('input', { value: d.name, required: true, maxLength: 48, 'aria-label': '기기 이름' });
+    return h('form.body', { onsubmit: (e) => { e.preventDefault(); act(async () => { await api('POST', `/api/devices/${d.id}`, { name: name.value }); close(); await again(); })(); } }, name, h('div.actions', h('button.primary', '바꾸기')));
+  });
+}
+
+const renew = () => api('POST', '/api/token');
+const renewLink = () => confirmBox('접속 링크 새로 만들기', '앞의 접속 링크는 더 쓸 수 없고, 그 링크로 연 다른 화면은 닫힙니다. 이 화면과 페어링된 기기는 그대로 쓸 수 있습니다.', '새로 만들기', async () => { await renew(); toast('접속 링크를 새로 만들었습니다.'); });
+
+function unpair(d) {
+  const self = d.id === info.me.device;
+  const lost = h('input', { type: 'checkbox', checked: true });
+  const box = confirmBox('페어링 끊기', self ? '이 기기에서 meow를 더 볼 수 없습니다. 다시 쓰려면 새 코드가 필요합니다.' : `"${d.name}"에서 meow에 더 들어올 수 없습니다.${d.kind === 'machine' ? ' 그 컴퓨터의 폴더를 쓰던 부서도 더 읽을 수 없습니다.' : ''}`, '끊기', async () => {
+    await api('DELETE', `/api/devices/${d.id}`);
+    if (self) return location.reload();
+    if (lost.isConnected && lost.checked) await renew();
+    await again();
+  });
+  if (!self) box.querySelector('.actions').before(h('p', { style: 'margin-top:10px' }, '잃어버린 기기는 Tailscale에 로그인된 채일 수 있으니 ', h('a', { href: 'https://login.tailscale.com/admin/machines', target: '_blank', rel: 'noreferrer', style: 'color:var(--blue)' }, 'Tailscale 기기 목록'), '에서도 지우세요.'));
+  // 지시할 수 있던 기기는 셸을 쓰는 팀원을 통해 접속 링크를 알아냈을 수도 있다.
+  if (d.kind === 'browser' && !self) box.querySelector('.actions').before(h('label.check', { style: 'margin-top:14px' }, lost, '접속 링크도 새로 만들기'));
+}
+
+async function invite(kind) {
+  const made = await api('POST', '/api/devices/code', { kind });
+  const before = new Map(info.devices.map((d) => [d.id, d.createdAt]));
+  const link = made.url && `${made.url}/pair.html#${made.code}`;
+  const left = h('span');
+  const box = modal(kind === 'browser' ? '휴대폰·브라우저 추가' : '이 컴퓨터의 코드', (close) => h('div.body.invite',
+    kind === 'browser' && link && qrSvg(link, '페어링 화면을 여는 QR 코드'),
+    h('div',
+      h('p', kind === 'machine' ? '다른 컴퓨터의 meow에서 기기, 컴퓨터 추가, 코드 입력하기를 차례로 누르고 아래 두 가지를 적으세요.' : link ? '새 기기의 카메라로 QR을 찍거나, 주소를 열고 코드를 적으세요.' : '이 컴퓨터의 다른 브라우저에서 아래 주소를 열고 코드를 적으세요. 휴대폰에서 열려면 먼저 기기 창에서 접속을 열어야 합니다.'),
+      h('dl', h('dt', '주소'), h('dd.mono', made.url ? made.url + (kind === 'browser' ? '/pair.html' : '') : kind === 'browser' ? `${location.origin}/pair.html` : '접속이 닫혀 있습니다. 기기 창에서 먼저 열어 주세요.'), h('dt', '코드'), h('dd.code', made.code)),
+      h('p.hint', left, ' 기기 하나를 붙이면 코드는 없어집니다.'),
+      kind === 'browser' && link && h('p.hint', 'iPhone에서 홈 화면에 추가해 쓰려면, 추가한 뒤 그 아이콘으로 열어 코드를 적으세요. Safari와 저장 공간이 달라 따로 페어링해야 합니다.'),
+      h('div.actions', h('button', { onclick: act(async () => { close(); await api('DELETE', '/api/devices/code'); }) }, '취소')))));
+  const tick = async () => {
+    if (!box.isConnected) return;
+    const joined = info.devices.find((d) => !before.has(d.id) || d.createdAt !== before.get(d.id));
+    if (joined) { document.body.append(document.getElementById('toast')); box.close(); box.remove(); toast(`${joined.name}을(를) 페어링했습니다.`); return; }
+    const s = Math.max(0, Math.round((made.until - Date.now()) / 1000));
+    left.textContent = s ? `${Math.floor(s / 60)}분 ${String(s % 60).padStart(2, '0')}초 동안 쓸 수 있습니다.` : '시간이 지났습니다. 새 코드를 만들어 주세요.';
+    setTimeout(tick, 1000);
+  };
+  tick();
+}
+
+function addMachine() {
+  modal('컴퓨터 추가', (close) => {
+    const url = h('input', { required: true, placeholder: 'https://다른컴퓨터.tailnet.ts.net:8477', spellcheck: false, autocomplete: 'off' });
+    const code = h('input', { required: true, placeholder: 'ABCD-2345', maxLength: 12, spellcheck: false, autocomplete: 'off' });
+    return h('div.body',
+      h('p', '두 컴퓨터에 모두 meow가 켜져 있어야 합니다. 페어링하면 서로 공유하기로 한 폴더만 읽을 수 있습니다. 지시를 내리거나 파일을 고칠 수는 없습니다.'),
+      h('h5', '코드 입력하기'),
+      h('form', { onsubmit: (e) => { e.preventDefault(); const go = e.target.querySelector('button'); go.disabled = true; act(async () => { try { await api('POST', '/api/devices/connect', { url: url.value, code: code.value }); close(); await again(); toast('컴퓨터를 페어링했습니다.'); } finally { go.disabled = false; } })(); } },
+        h('label', '다른 컴퓨터의 주소', url), h('label', '다른 컴퓨터에 나온 코드', code), h('div.actions', h('button.primary', '페어링'))),
+      h('h5', '또는 이 컴퓨터에서 코드 만들기'),
+      h('div.actions.start', h('button', { onclick: act(async () => { await invite('machine'); close(); }) }, '코드 만들기')));
+  });
+}
+
+// ── 데이터 영역 ─────────────────────────────
+
+export function openData() {
+  show('data', '데이터 영역', () => {
+    const of = (type) => info.sources.filter((s) => s.type === type);
+    const machines = info.devices.filter((d) => d.kind === 'machine');
+    const g = info.google;
+    return [
+      h('p.hint', '여기에 허용한 폴더만 부서에서 고를 수 있습니다. 부서는 읽기만 하며, 점으로 시작하는 숨긴 파일은 보이지 않습니다.'),
+      localOnly(),
+      h('section', h('h5', '이 컴퓨터'),
+        h('div.rows', of('local').map((s) => h('div.row', dot(s.online), h('div', h('b', s.name), h('small.mono', s.path), !s.online && h('small.problem', '폴더를 찾을 수 없습니다.')),
+          h('label.check', h('input', { type: 'checkbox', checked: s.shared, disabled: !info.me.owner, onchange: act(async (e) => { await api('POST', `/api/data/${s.key}/share`, { shared: e.target.checked }); }) }), '다른 컴퓨터와 공유'), drop(s)))),
+        info.me.owner && h('div.actions.start', h('button', { onclick: () => addFolder() }, '폴더 허용하기'))),
+      h('section', h('h5', '구글 드라이브'),
+        h('p.hint', g.problem ? h('span.problem', g.problem) : g.connected ? `${g.account || '구글 계정'}에 연결되어 있습니다.` : '연결되어 있지 않습니다.'),
+        h('div.rows', of('drive').map((s) => h('div.row', dot(s.online), h('div', h('b', s.name)), h(s.online ? 'em.on' : 'em', s.online ? '연결됨' : '끊김'), drop(s)))),
+        info.me.owner && h('div.actions.start',
+          g.connected && h('button', { onclick: () => pickDrive() }, '드라이브 폴더 허용하기'),
+          h('button', { onclick: () => connectGoogle() }, g.connected ? '다른 계정으로 연결' : '구글 계정 연결'),
+          (g.connected || g.problem) && h('button', { onclick: act(async () => { await api('POST', '/api/google/disconnect'); await again(); }) }, '연결 끊기')),
+        info.me.owner && g.folders.length > 0 && h('p.hint', '구글 드라이브 앱이 깔려 있어 로그인 없이도 고를 수 있습니다. 이때 구글 문서와 시트의 내용은 읽지 못합니다. ', g.folders.map((f) => h('button.link', { onclick: () => addFolder(f.path) }, `${f.account} 폴더에서 고르기`)))),
+      h('section', h('h5', '페어링된 컴퓨터'),
+        !machines.length && h('p.hint', '페어링된 컴퓨터가 없습니다. 기기 창에서 컴퓨터를 추가하면 그 컴퓨터가 공유한 폴더가 여기에 나옵니다.'),
+        h('div.rows', machines.map((d) => h('div.row', dot(d.online), h('div', h('b', d.name), h('small', d.shares.length ? d.shares.map((s) => s.name).join(', ') : '공유한 폴더가 없습니다. 그 컴퓨터의 데이터 영역에서 공유를 켜 주세요.')), h(d.online ? 'em.on' : 'em', d.online ? '온라인' : '오프라인'))))),
+    ];
+  });
+}
+
+const drop = (s) => info.me.owner && h('button.icon', { 'aria-label': `${s.name} 허용 취소`, title: '허용 취소', onclick: () => confirmBox('허용 취소', `"${s.name}"을 데이터 영역에서 뺍니다. 이 폴더를 고른 부서도 더 읽을 수 없습니다. 파일은 그대로 남습니다.`, '빼기', async () => { await api('DELETE', `/api/data/${s.key}`); await again(); }) }, icon('close'));
+
+/** 폴더 하나를 골라 허용 목록에 넣는다. 부서 화면에서도 쓴다. */
+export function addFolder(start = '', done) {
+  pickFolder(start, act(async (path) => { const { key } = await api('POST', '/api/data/local', { path }); if (open?.box.isConnected) await again(); await done?.(key); }));
+}
+
+export function pickDrive(done) {
+  modal('드라이브 폴더 허용하기', (close) => {
+    const at = [{ id: 'root', name: '내 드라이브' }];
+    const crumbs = h('nav.crumbs', { 'aria-label': '현재 위치' });
+    const list = h('div.folders');
+    const status = h('p.hint', { role: 'status' });
+    const choose = h('button.primary', { onclick: act(async () => { const here = at.at(-1); const { key } = await api('POST', '/api/data/drive', { folder: here.id, name: here.name }); close(); if (open?.box.isConnected) await again(); await done?.(key); }) }, '이 폴더 허용');
+    async function go() {
+      const here = at.at(-1);
+      choose.disabled = here.id === 'root';
+      status.textContent = '읽는 중입니다.';
+      crumbs.replaceChildren(...at.map((f, i) => h('button', { onclick: () => { at.length = i + 1; go(); }, 'aria-current': i === at.length - 1 ? 'location' : null }, f.name)));
+      try {
+        const rows = await api('GET', `/api/google/folders?id=${encodeURIComponent(here.id)}`);
+        if (at.at(-1) !== here) return;
+        list.replaceChildren(...rows.map((f) => h('button.folder', { onclick: () => { at.push(f); go(); } }, h('b', f.name))));
+        status.textContent = rows.length ? (here.id === 'root' ? '허용할 폴더로 들어가 주세요. 드라이브 전체는 허용할 수 없습니다.' : '') : '하위 폴더가 없습니다.';
+      } catch (error) { status.textContent = error.message; }
+    }
+    go();
+    return h('div.finder', h('div.body', crumbs, list, status), h('div.actions', h('p'), h('button', { onclick: close }, '취소'), choose));
+  }, { wide: true });
+}
+
+function connectGoogle() {
+  modal('구글 계정 연결', (close) => {
+    const id = h('input', { required: !info.google.client, placeholder: info.google.client ? '저장된 값을 그대로 씁니다' : '….apps.googleusercontent.com', spellcheck: false, autocomplete: 'off' });
+    const secret = h('input', { type: 'password', autocomplete: 'off', placeholder: info.google.client ? '저장된 값을 그대로 씁니다' : '' });
+    const link = (href, label) => h('a', { href, target: '_blank', rel: 'noopener' }, label);
+    return h('form.body.guide', { onsubmit: (e) => {
+      e.preventDefault();
+      const tab = window.open('', '_blank'); // 누른 순간에 열어야 팝업으로 막히지 않는다
+      act(async () => { try { const { url } = await api('POST', '/api/google/connect', { clientId: id.value, clientSecret: secret.value }); if (tab) tab.location = url; else location.href = url; close(); } catch (error) { tab?.close(); throw error; } })();
+    } },
+      h('p', '드라이브를 읽을 열쇠를 내 구글 계정에서 한 번 만들어야 합니다. 로그인 정보는 이 컴퓨터에만 저장됩니다.'),
+      h('ol',
+        h('li', link('https://console.cloud.google.com/projectcreate', '구글 클라우드에서 프로젝트'), '를 만들고 ', link('https://console.cloud.google.com/apis/library/drive.googleapis.com', 'Google Drive API'), '를 켭니다.'),
+        h('li', link('https://console.cloud.google.com/auth/overview', 'Google 인증 플랫폼'), '에서 앱 이름을 정하고, 대상의 테스트 사용자에 내 이메일을 더합니다.'),
+        h('li', link('https://console.cloud.google.com/auth/clients/create', '클라이언트 만들기'), '에서 유형을 데스크톱 앱으로 골라 만든 뒤, 나온 값을 아래에 붙여 넣습니다.')),
+      h('label', '클라이언트 ID', id), h('label', '클라이언트 보안 비밀번호', secret),
+      h('p.hint', '읽기 권한만 요청합니다. 구글 앱이 테스트 상태이면 로그인이 7일마다 만료되어 다시 연결해야 합니다.'),
+      h('div.actions', h('button.primary', '구글에서 로그인')));
+  });
+}

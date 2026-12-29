@@ -51,7 +51,7 @@ export class Store {
   }
 }
 
-function readJson(file, fallback) {
+export function readJson(file, fallback) {
   let text;
   try { text = fs.readFileSync(file, 'utf8'); } catch { return fallback; }
   try { return JSON.parse(text); } catch {
@@ -61,7 +61,7 @@ function readJson(file, fallback) {
   }
 }
 
-function writeJson(file, value) {
+export function writeJson(file, value) {
   const tmp = `${file}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(value, null, 1), { mode: 0o600 });
   fs.renameSync(tmp, file);
