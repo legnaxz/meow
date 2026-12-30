@@ -82,7 +82,7 @@ test('PL/PM의 질문은 따로 모이고, 답하면 사라진다', async (t) =>
   assert.deepEqual(loose.ask.questions.map((q) => q.question), ['챔피언이 무엇인지 알려 주시겠어요?']);
   assert.equal(loose.ask.guessed, true);
   // 질문 칸이 생기기 전에 저장된 부서
-  delete s.app.store.depts.get(id).ask;
+  delete s.app.store.depts.get(id).works[0].ask;
   assert.equal((await s.call('GET', `/api/depts/${id}`)).data.ask.questions.length, 1);
   await s.call('POST', `/api/depts/${id}/command`, { text: '미국으로 해' });
   assert.equal((await s.call('GET', `/api/depts/${id}`)).data.ask, null);

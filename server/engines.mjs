@@ -72,14 +72,14 @@ export class Engines {
     });
   }
 
-  /** 턴 하나를 실행한다. onEvent는 session, activity, file 이벤트를 받는다. */
-  run({ dept, role, cwd, text, skills, buildSystem, dataServer, sources, onEvent }) {
+  /** 턴 하나를 실행한다. onEvent는 session, activity, file, usage 이벤트를 받는다. */
+  run({ dept, work, role, cwd, text, skills, buildSystem, dataServer, sources, onEvent }) {
     const engine = this.found[role.engine];
     if (!engine?.ok) {
       const label = ENGINES[role.engine]?.label || role.engine;
       return { stop() {}, done: Promise.resolve({ ok: false, error: engine?.problem || `${label} CLI를 찾지 못했습니다. 설치하고 로그인한 뒤 이 화면으로 돌아와 다시 시켜 주세요.` }) };
     }
-    const plan = ENGINES[role.engine].plan({ dept, role, cwd, text, skills, buildSystem, dataServer, sources, secrets: secretFiles(this.stateDir), help: engine.help, asideBin: this.aside.bin, pluginDir: path.join(this.stateDir, 'plugins', dept.id, role.id) });
+    const plan = ENGINES[role.engine].plan({ dept, role, cwd, text, skills, buildSystem, dataServer, sources, secrets: secretFiles(this.stateDir), help: engine.help, asideBin: this.aside.bin, pluginDir: path.join(this.stateDir, 'plugins', dept.id, `${work.id}-${role.id}`) });
     return launch(engine.bin, plan, cwd, this.env, onEvent);
   }
 }
@@ -303,6 +303,8 @@ export function parseClaude(event, state, onEvent) {
     }
   }
   if (event.type === 'result') {
+    const u = event.usage; // 이어 가는 세션에서도 usage는 이번 턴의 값이다. total_cost_usd는 세션 전체의 누적이라 쓰지 않는다.
+    if (u) onEvent({ type: 'usage', input: (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0), cached: u.cache_read_input_tokens, output: u.output_tokens });
     if (event.is_error) state.error = event.result || (event.errors || []).join('\n') || event.subtype;
     else state.result = event.result;
   }
@@ -327,7 +329,11 @@ export function parseCodex(event, state, onEvent) {
       }
     }
   }
-  if (event.type === 'turn.completed') state.error = null;
+  if (event.type === 'turn.completed') {
+    state.error = null;
+    const u = event.usage; // input_tokens에는 캐시에서 읽은 것도 들어 있다
+    if (u) onEvent({ type: 'usage', input: Math.max(0, (u.input_tokens || 0) - (u.cached_input_tokens || 0)), cached: u.cached_input_tokens, output: u.output_tokens });
+  }
   if (event.type === 'turn.failed') state.error = event.error?.message || '턴이 실패했습니다.';
   if (event.type === 'error') state.error = event.message;
 }

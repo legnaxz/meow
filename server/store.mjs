@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { upgrade } from './works.mjs';
 
 export const newId = (prefix) => `${prefix}_${crypto.randomBytes(5).toString('hex')}`;
 
@@ -17,9 +18,18 @@ export class Store {
     for (const file of fs.readdirSync(this.deptDir)) {
       if (!file.endsWith('.json')) continue;
       const dept = readJson(path.join(this.deptDir, file), null);
-      if (dept?.id) this.depts.set(dept.id, dept);
+      if (!dept?.id) continue;
+      if (!dept.works) this.keepOld(file);
+      this.depts.set(dept.id, upgrade(dept));
     }
     this.pending = new Map();
+  }
+
+  /** 작업이 생기기 전의 부서 파일은 모양을 바꾸기 전에 사본을 남긴다. 옛 meow로 돌아갈 때 쓴다. */
+  keepOld(file) {
+    const dir = path.join(this.dir, 'depts-before-works');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (!fs.existsSync(path.join(dir, file))) fs.copyFileSync(path.join(this.deptDir, file), path.join(dir, file));
   }
 
   company(id) { return this.companies.find((c) => c.id === id); }
@@ -29,7 +39,7 @@ export class Store {
 
   /** 에이전트 출력마다 불리므로 잠깐 모아서 쓴다. */
   saveDept(dept) {
-    if (dept.prompts.length > MAX_PROMPTS) dept.prompts.splice(0, dept.prompts.length - MAX_PROMPTS);
+    for (const { prompts } of dept.works) if (prompts.length > MAX_PROMPTS) prompts.splice(0, prompts.length - MAX_PROMPTS);
     if (this.pending.has(dept.id)) return;
     this.pending.set(dept.id, setTimeout(() => this.flush(dept.id), 250));
   }

@@ -47,7 +47,7 @@ export class Sync {
 
   allPanes() { return this.herdr.workspaces().flatMap((s) => s.tabs).flatMap((t) => t.panes.map((p) => ({ ...p, tabId: t.id }))); }
 
-  taken(id) { return [...this.store.depts.values()].some((d) => d.roles.some((r) => r.sessionId === id)); }
+  taken(id) { return [...this.store.depts.values()].some((d) => d.works.some((w) => Object.values(w.sessions).some((x) => x.sessionId === id))); }
 
   openSessions(panes) {
     return panes.filter((p) => (p.agent || p.session) && p.agent !== 'meow' && !this.taken(p.session?.value)).map((p) => ({

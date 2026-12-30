@@ -62,4 +62,4 @@ if (isMaster) {
   text = `요청한 일을 마쳤습니다.\n- 확인: 실행해 봤습니다.`;
 }
 say(text);
-out({ type: 'result', is_error: false, result: text });
+out({ type: 'result', usage: { input_tokens: 10, cache_creation_input_tokens: 5, cache_read_input_tokens: 100, output_tokens: 7 }, is_error: false, result: text });

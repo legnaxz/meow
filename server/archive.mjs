@@ -4,6 +4,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { newId } from './store.mjs';
+import { statusOf, upgrade } from './works.mjs';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
@@ -41,7 +42,9 @@ export class Archives {
     let raw;
     try { raw = JSON.parse(fs.readFileSync(path.join(this.dir, id, 'archive.json'), 'utf8')); } catch { throw new Error('보관 파일을 읽지 못했습니다.'); }
     if (typeof raw.body !== 'string' || sha(raw.body) !== raw.digest) throw new Error('보관 파일이 저장한 때와 다릅니다. 되살리지 않고 그대로 두었습니다.');
-    return JSON.parse(raw.body);
+    const a = JSON.parse(raw.body);
+    for (const tab of a.tabs) if (tab.dept) upgrade(tab.dept); // 작업이 생기기 전에 보관한 부서
+    return a;
   }
 
   write(a) {
@@ -106,12 +109,12 @@ export class Archives {
     return this.lock(company.id, async () => {
       if (company.herdrId && !this.herdr.connected) throw new Error('herdr가 꺼져 있어 탭을 저장할 수 없습니다. herdr를 켠 뒤 다시 해 주세요.');
       const depts = this.store.deptsOf(company.id);
-      const stopped = depts.filter((d) => !d.paused && d.status === 'running');
+      const stopped = depts.flatMap((d) => d.works.filter((w) => statusOf(w) === 'running').map((w) => [d, w]));
       const id = newId('ar');
       for (const d of depts) this.orchestrator.frozen.add(d.id);
       let closed = false;
       try {
-        for (const d of stopped) this.orchestrator.pause(d, '보관하면서 멈췄습니다.');
+        for (const [d, w] of stopped) this.orchestrator.pause(d, w, '보관하면서 멈췄습니다.');
         for (let i = 0; depts.some((d) => this.orchestrator.isRunning(d)); i++) {
           if (i > 200) throw new Error('일하던 세션이 멈추지 않아 보관하지 않았습니다. 잠시 뒤 다시 해 주세요.');
           await wait(100);
@@ -141,7 +144,7 @@ export class Archives {
           fs.rmSync(path.join(this.dir, id), { recursive: true, force: true });
           this.index = this.index.filter((x) => x.id !== id);
           for (const d of depts) this.orchestrator.frozen.delete(d.id);
-          for (const d of stopped) this.orchestrator.resume(d);
+          for (const [d, w] of stopped) this.orchestrator.resume(d, w);
         }
         throw error;
       } finally {
@@ -294,7 +297,7 @@ export class Archives {
           const paneIds = place ? await this.rebuild(place.paneId, tab) : [];
           if (tab.dept) {
             const dept = { ...tab.dept, id: deptId, companyId: company.id, cwd: tab.cwd === company.cwd ? null : tab.cwd, herdrTabId: place?.tabId || null };
-            for (const role of dept.roles) if (lost.has(role.sessionId)) role.sessionId = null;
+            for (const { session } of talksOf(dept)) if (lost.has(session.sessionId)) session.sessionId = null;
             this.store.depts.set(dept.id, dept);
             this.orchestrator.touch(dept);
             this.store.flush(dept.id);
@@ -352,16 +355,20 @@ export class Archives {
       } catch { ok = false; notes.push(`터미널에서 ${command} 실행을 확인해 주세요`); }
     }));
     if (place && !this.herdr.workspaces().some((s) => s.tabs.some((t) => t.id === place.tabId))) { ok = false; notes.push('herdr에서 탭을 찾지 못했습니다.'); }
-    if (dept) for (const role of dept.roles) {
-      const before = tab.dept.roles.find((r) => r.id === role.id).sessionId;
-      if (before && !lost.has(before) && role.sessionId !== before) { ok = false; notes.push(`${role.name}: 세션이 이어지지 않았습니다.`); }
+    if (dept) for (const { work, role, session } of talksOf(tab.dept)) {
+      if (!session.sessionId || lost.has(session.sessionId)) continue;
+      if (dept.works.find((w) => w.id === work.id)?.sessions[role.id]?.sessionId !== session.sessionId) { ok = false; notes.push(`${role.name}: 세션이 이어지지 않았습니다.`); }
     }
     return { name: tab.name, ok, deptId, sessions: tab.sessions.filter((s) => !lost.has(s.id)).length, notes };
   }
 }
 
+/** 부서의 대화 전부: 작업마다 팀원 순서대로. */
+const talksOf = (dept) => dept.works.flatMap((work) => dept.roles.filter((r) => work.sessions[r.id]).map((role) => ({ work, role, session: work.sessions[role.id] })));
+
 function sessionsOf(tab) {
-  const team = (tab.dept?.roles || []).filter((r) => r.sessionId).map((r) => ({ agent: r.engine, id: r.sessionId, who: r.name }));
+  const many = tab.dept?.works.length > 1;
+  const team = (tab.dept ? talksOf(tab.dept) : []).filter((t) => t.session.sessionId).map(({ work, role, session }) => ({ agent: role.engine, id: session.sessionId, who: many ? `${role.name} (${work.title})` : role.name }));
   const open = tab.panes.filter((p) => p.session).map((p) => ({ agent: p.session.agent, id: p.session.value, kind: p.session.kind, who: '터미널' }));
   return [...team, ...open];
 }

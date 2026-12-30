@@ -5,10 +5,11 @@ import { applyMode, bad, choicesFrom, folder, pickRole, plainErrors, rolesFrom, 
 import { askOf, master } from '../orchestrator.mjs';
 import { ROLE_PRESETS } from '../roles.mjs';
 import { newId } from '../store.mjs';
+import { sessionOf, takeSession, viewOf } from '../works.mjs';
 import { repoChoice, vercelChoice } from './accounts.mjs';
 
 export default (ctx) => {
-  const { config, store, herdr, orchestrator, data, sync, broadcast, companyOf, deptOf, cwdOf, rootsOf, git, vercel, accounts } = ctx;
+  const { config, store, herdr, orchestrator, data, sync, broadcast, companyOf, deptOf, workIn, cwdOf, rootsOf, git, vercel, accounts } = ctx;
 
   // 이름을 비워 두면 목표의 첫 줄에서 딴다.
   const nameFrom = (goal) => goal.split('\n')[0].replace(/[.!?\s]+$/, '').slice(0, 24).trim() || '새 부서';
@@ -53,20 +54,24 @@ export default (ctx) => {
       });
       await Promise.all(imported.map(([, pane]) => sync.quitPane(pane)));
       await sync.run();
-      if (body.start) orchestrator.command(dept, `목표를 이루기 위한 일을 시작해라.\n\n목표: ${goal}`);
+      if (body.start) orchestrator.command(dept, dept.works[0], `목표를 이루기 위한 일을 시작해라.\n\n목표: ${goal}`);
       broadcast({ type: 'state' });
       return { id: dept.id, problem: publish?.problem?.text || null };
     },
 
-    'GET /api/depts/:id': ({ id }) => {
+    // 부서와 작업 하나를 합쳐 보낸다. 작업을 고르지 않으면 가장 최근에 지시한 작업이다.
+    'GET /api/depts/:id': ({ id }, _, query) => {
       const dept = deptOf(id);
-      return { ...dept, ask: askOf(dept), data: data.of(dept), cwd: cwdOf(dept), roots: rootsOf(dept), openSessions: sync.openSessions(sync.allPanes().filter((p) => p.tabId === dept.herdrTabId)), roles: dept.roles.map((r) => ({ ...r, busy: orchestrator.isRunning(dept, r) })) };
+      const work = workIn(dept, query.get('work'));
+      return { ...viewOf(dept, work, { askOf, busy: (r) => orchestrator.isRunning(dept, work, r) }), data: data.of(dept), cwd: cwdOf(dept), roots: rootsOf(dept), openSessions: sync.openSessions(sync.allPanes().filter((p) => p.tabId === dept.herdrTabId)) };
     },
+
+    'POST /api/depts/:id/works': ({ id }, body) => ({ id: orchestrator.startWork(deptOf(id), text(body.text, '할 일', 50000)).id }),
+    'DELETE /api/depts/:id/works/:work': ({ id, work }) => plainErrors(() => orchestrator.removeWork(deptOf(id), workIn(deptOf(id), work))),
 
     'DELETE /api/depts/:id': async ({ id }) => {
       const dept = deptOf(id);
-      dept.paused = true;
-      orchestrator.interrupt(dept, 'cancel');
+      for (const work of dept.works) { work.paused = true; orchestrator.interrupt(dept, work, 'cancel'); }
       store.removeDept(id);
       fs.rmSync(path.join(config.stateDir, 'plugins', id), { recursive: true, force: true });
       for (const role of dept.roles) fs.rmSync(path.join(config.stateDir, 'data-keys', `${id}-${role.id}.json`), { force: true });
@@ -79,7 +84,8 @@ export default (ctx) => {
       const role = body.to ? dept.roles.find((r) => r.id === body.to) : null;
       if (body.to && !role) throw bad('팀원을 찾지 못했습니다.');
       if (role && !role.enabled) throw bad('팀에서 빠져 있는 팀원입니다.');
-      return { id: (role && role.kind !== 'master' ? orchestrator.direct(dept, role, words) : orchestrator.command(dept, words)).id };
+      const work = workIn(dept, body.work);
+      return { id: (role && role.kind !== 'master' ? orchestrator.direct(dept, work, role, words) : orchestrator.command(dept, work, words)).id };
     },
 
     // 기본 팀원 하나를 더하거나, 부서 탭의 터미널에 열려 있는 세션을 팀원으로 가져온다.
@@ -91,13 +97,16 @@ export default (ctx) => {
         if (!preset || dept.roles.some((r) => r.kind === preset.kind)) throw bad('더할 수 없는 팀원입니다.');
         const free = dept.roles.some((r) => r.id === preset.kind) ? newId('m') : preset.kind;
         const [added] = rolesFrom([{ ...preset, id: free, engine: master(dept).engine }], false);
+        takeSession(added);
         dept.roles.push(added);
         orchestrator.touch(dept);
         return { id: added.id };
       }
+      const work = workIn(dept, body.work);
       const [role] = rolesFrom([{ ...body, kind: 'custom', id: newId('m') }], false);
       sync.adopt(role, String(body.paneId), dept.herdrTabId);
       ownFolder(role, cwdOf(dept));
+      work.sessions[role.id] = takeSession(role);
       dept.roles.push(role);
       orchestrator.touch(dept);
       await sync.quitPane(String(body.paneId));
@@ -123,14 +132,15 @@ export default (ctx) => {
       return { version: dept.harness.version };
     },
 
-    'POST /api/depts/:id/pause': ({ id }) => orchestrator.pause(deptOf(id)),
-    'POST /api/depts/:id/resume': ({ id }) => orchestrator.resume(deptOf(id)),
+    'POST /api/depts/:id/pause': ({ id }, body) => orchestrator.pause(deptOf(id), workIn(deptOf(id), body.work)),
+    'POST /api/depts/:id/resume': ({ id }, body) => orchestrator.resume(deptOf(id), workIn(deptOf(id), body.work)),
 
     'POST /api/depts/:id/cancel': ({ id }, body) => {
       const dept = deptOf(id);
-      const prompt = dept.prompts.find((p) => p.id === body.promptId);
-      if (!prompt) throw bad('작업을 찾지 못했습니다.');
-      orchestrator.cancel(dept, prompt);
+      const work = workIn(dept, body.work);
+      const prompt = work.prompts.find((p) => p.id === body.promptId);
+      if (!prompt) throw bad('일감을 찾지 못했습니다.');
+      orchestrator.cancel(dept, work, prompt);
     },
 
     'POST /api/depts/:id/roles/:role': ({ id, role: roleId }, body) => {
@@ -139,17 +149,17 @@ export default (ctx) => {
       if (!role) throw bad('팀원을 찾지 못했습니다.');
       const [next] = rolesFrom([{ ...role, ...body, id: role.id, kind: role.kind }], false);
       ownFolder(next, cwdOf(dept));
-      if (next.engine !== role.engine || (next.cwd || null) !== (role.cwd || null)) { role.sessionId = null; role.activeModel = null; role.loadedSkills = null; } // 다른 CLI나 다른 폴더의 세션은 이어 갈 수 없다.
-      if (!next.enabled && dept.prompts.some((p) => p.to === role.id && ['queued', 'running'].includes(p.status))) throw bad('작업이 남아 있는 팀원은 뺄 수 없습니다.');
+      if (next.engine !== role.engine || (next.cwd || null) !== (role.cwd || null)) { for (const work of dept.works) Object.assign(sessionOf(work, role.id), { sessionId: null, activeModel: null, loadedSkills: null }); } // 다른 CLI나 다른 폴더의 세션은 이어 갈 수 없다.
+      if (!next.enabled && dept.works.some((w) => w.prompts.some((p) => p.to === role.id && ['queued', 'running'].includes(p.status)))) throw bad('일감이 남아 있는 팀원은 뺄 수 없습니다.');
       Object.assign(role, pickRole(next));
       orchestrator.touch(dept);
     },
 
-    'POST /api/depts/:id/roles/:role/restart': ({ id, role: roleId }) => {
+    'POST /api/depts/:id/roles/:role/restart': ({ id, role: roleId }, body) => {
       const dept = deptOf(id);
       const role = dept.roles.find((r) => r.id === roleId);
       if (!role) throw bad('팀원을 찾지 못했습니다.');
-      orchestrator.restartRole(dept, role);
+      orchestrator.restartRole(dept, workIn(dept, body.work), role);
     },
   };
 };
