@@ -9,6 +9,6 @@
   "scripts": {
     "start": "node bin/meow.mjs start",
     "dev": "node bin/meow.mjs run",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test --test-concurrency=6 test/*.test.mjs"
   }
 }

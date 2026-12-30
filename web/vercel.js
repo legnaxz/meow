@@ -42,7 +42,7 @@ function build(first) {
     const edited = () => { button.disabled = form.mode === (v?.mode || 'off') && (form.mode === 'off' || (form.project === v.project && (form.team || null) === v.team && !v.problem)); };
     const change = (key, redraw) => (value) => { form[key] = value; filled = true; redraw ? draw() : edited(); };
     fields.replaceChildren(...[
-      choose('올리는 방식', `vm-${id}`, VERCEL_MODES.map(([k, t, s]) => [k, t, k === 'push' && !me.dept.git?.repo ? 'GitHub 패널에서 저장소를 먼저 정해 주세요.' : s, k === 'push' && !me.dept.git?.repo]), form.mode, change('mode', true)),
+      choose('올리는 방식', `vm-${id}`, VERCEL_MODES.map(([k, t, s]) => [k, t, k === 'push' && !me.dept.git?.repo ? '위에서 GitHub 저장소를 먼저 정해 주세요.' : s, k === 'push' && !me.dept.git?.repo]), form.mode, change('mode', true)),
       form.mode !== 'off' && h('label', 'Vercel 프로젝트 이름', h('input', { value: form.project, maxLength: 100, spellcheck: false, autocomplete: 'off', oninput: (e) => change('project')(e.target.value.trim()) })),
       form.mode !== 'off' && teamField(me.accounts.info, form.team, change('team')),
       h('div.actions.start', button),

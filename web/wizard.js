@@ -3,28 +3,27 @@ import { act, api, h, icon, modal, toast } from './dom.js';
 import { folderField } from './folders.js';
 import { mark } from './marks.js';
 
-const STEPS = ['목표', '연결', '팀', '하네스', '스킬'];
+const STEPS = ['목표', '연결', '팀', '규칙과 스킬'];
 
 export function openCompany({ herdr, done }) {
   modal('새 회사', (close) => {
     const name = h('input', { required: true, maxLength: 80, placeholder: '예: 고양이 상점' });
     // 이름을 아직 안 적었으면 고른 폴더 이름을 넣어 준다.
     const cwd = folderField({ required: true, placeholder: '~/projects/shop', onchange: (path, picked) => { if (picked && !name.value.trim()) name.value = path.split('/').pop().normalize('NFC').slice(0, 80); } });
-    const make = h('input', { type: 'checkbox', checked: true });
     const submit = h('button.primary', '회사 만들기');
     return h('form.body', {
       onsubmit: async (event) => {
         event.preventDefault();
-        await act(async () => { const r = await api('POST', '/api/companies', { name: name.value, cwd: cwd.input.value, createFolder: make.checked }); close(); done(r.id); })({ currentTarget: submit });
+        await act(async () => { const r = await api('POST', '/api/companies', { name: name.value, cwd: cwd.input.value, createFolder: true }); close(); done(r.id); })({ currentTarget: submit });
       },
     },
-    h('label', '회사 이름', name), h('label', '작업 폴더', cwd.node), h('label.check', make, '폴더가 없으면 만들기'),
-    h('p.hint', herdr ? 'herdr에도 같은 이름의 스페이스가 생깁니다.' : 'herdr와 연결되어 있지 않아 이 화면에만 만들어집니다.'),
+    h('label', '회사 이름', name), h('label', '작업 폴더', cwd.node),
+    h('p.hint', herdr ? '없는 폴더는 새로 만듭니다. herdr에도 같은 이름의 스페이스가 생깁니다.' : '없는 폴더는 새로 만듭니다. herdr와 연결되어 있지 않아 이 화면에만 만들어집니다.'),
     h('div.actions', submit));
   });
 }
 
-/** 새 탭 세팅 마법사. tab이 있으면 herdr에서 먼저 만들어진 탭을 부서로 세팅한다. */
+/** 새 탭 세팅 마법사. 목표만 적으면 어느 단계에서든 만들 수 있다. tab이 있으면 herdr에서 먼저 만들어진 탭을 부서로 세팅한다. */
 export function openWizard({ state, company, tab, done }) {
   const ready = state.engines.filter((e) => e.ok).map((e) => e.id);
   const first = ready[0] || 'claude';
@@ -57,39 +56,43 @@ export function openWizard({ state, company, tab, done }) {
   return modal(tab ? `"${tab.label}" 탭 세팅` : '새 부서', (close) => {
     const box = h('div.wizard');
     const show = () => {
-      const page = [goal, links, team, rules, skill][step]();
-      const nextButton = h('button.primary', {
+      const page = [goal, links, team, rules][step]();
+      const make = h('button.primary', {
         onclick: act(async () => {
-          if (step === 0 && !draft.name.trim()) throw new Error('부서 이름을 적어 주세요.');
-          if (step === 0 && !draft.goal.trim()) throw new Error('목표를 적어 주세요.');
-          if (step === 1) checkLinks();
-          if (step === 2 && !draft.roles.some((r) => r.kind !== 'master' && r.enabled)) throw new Error('팀원을 한 명 이상 골라 주세요.');
-          if (step < 4) { step += 1; show(); return; }
-          const r = await api('POST', '/api/depts', { ...draft, companyId: company.id, herdrTabId: tab?.id, createFolder: true });
+          for (const [at, check] of [[0, checkGoal], [1, checkLinks], [2, checkTeam]]) {
+            try { check(); } catch (error) { if (step !== at) go(at); throw error; }
+          }
+          // 연결 단계를 거치지 않았으면 보내지 않는다. 서버가 작업 폴더에 이어진 저장소를 찾아 쓴다.
+          const linked = visitedLinks();
+          const r = await api('POST', '/api/depts', { ...draft, github: linked ? draft.github : undefined, vercel: linked ? draft.vercel : undefined, companyId: company.id, herdrTabId: tab?.id, createFolder: true });
           close();
           done(r.id);
           if (r.problem) toast(`부서는 만들었지만 Vercel 자동 배포는 아직입니다. ${r.problem}`, { error: true });
         }),
-      }, step < 4 ? '다음' : draft.start ? '만들고 시작' : '부서 만들기');
+      }, draft.start ? '만들고 시작' : '부서 만들기');
       const at = box.dataset.step === String(step) ? box.querySelector('.body')?.scrollTop : 0;
       const moved = box.dataset.step !== String(step);
       box.dataset.step = step;
       box.replaceChildren(
-        h('ol.steps', STEPS.map((s, i) => h(`li${i === step ? '.on' : i < step ? '.past' : ''}`, { 'aria-current': i === step ? 'step' : null }, `${i + 1} ${s}`))),
+        h('ol.steps', STEPS.map((s, i) => h(`li${i === step ? '.on' : ''}`, h('button', { 'aria-current': i === step ? 'step' : null, onclick: () => go(i) }, s)))),
         h('div.body', page),
-        h('div.actions', step > 0 && h('button', { onclick: () => { step -= 1; show(); } }, '이전'), nextButton),
+        h('div.actions', step < STEPS.length - 1 && h('button', { onclick: () => go(step + 1) }, `${STEPS[step + 1]} 정하기`), make),
       );
       if (moved) box.querySelector('.body input, .body textarea, .body select')?.focus();
       box.querySelector('.body').scrollTop = at || 0;
     };
 
+    const go = (to) => { step = to; show(); };
+
     const bind = (object, key) => ({ value: object[key], oninput: (e) => { object[key] = e.target.value; } });
 
     const goal = () => [
-      h('label', '부서 이름', h('input', { ...bind(draft, 'name'), maxLength: 80, placeholder: '예: 출시 TF' })),
       h('label', '이 부서의 목표 하나', h('textarea', { ...bind(draft, 'goal'), rows: 5, placeholder: '무엇이 되면 끝인지 적어 주세요.' })),
+      h('label', '부서 이름', h('input', { ...bind(draft, 'name'), maxLength: 80, placeholder: '비워 두면 목표의 첫 줄에서 땁니다' })),
       h('label', '작업 폴더', folderField({ value: draft.cwd, placeholder: `${company.cwd || '~'} (회사 폴더)`, start: company.cwd, onchange: (path) => { draft.cwd = path; skills = null; } }).node),
       h('p.hint', '비워 두면 회사 폴더를 함께 씁니다. 다른 부서와 같은 파일을 고칠 수 있다면 폴더를 나누세요.'),
+      h('label.check', h('input', { type: 'checkbox', checked: draft.start, onchange: (e) => { draft.start = e.target.checked; show(); } }), '만들자마자 목표를 PL/PM에게 전달'),
+      h('p.hint', `목표만 적으면 바로 만들 수 있습니다. 나머지는 기본값으로 정해지고(팀원 ${draft.roles.filter((r) => r.enabled).length}명, 규칙 ${draft.rules.filter((r) => r.on).length}개), 만든 뒤에도 바꿀 수 있습니다.`),
     ];
 
     const links = () => {
@@ -144,7 +147,11 @@ export function openWizard({ state, company, tab, done }) {
       accounts.load();
       return [h('p.hint', '모두 건너뛰어도 되고, 부서를 만든 뒤 오른쪽 패널에서 바꿀 수 있습니다.'), h('section.linkup', h('h3', 'GitHub'), rows[0], repo), h('section.linkup', h('h3', 'Vercel'), rows[1], site)];
     };
+    const visitedLinks = () => touched.github || touched.vercel || looked === folder();
+    const checkGoal = () => { if (!draft.goal.trim()) throw new Error('목표를 적어 주세요.'); };
+    const checkTeam = () => { if (!draft.roles.some((r) => r.kind !== 'master' && r.enabled)) throw new Error('팀원을 한 명 이상 골라 주세요.'); };
     const checkLinks = () => {
+      if (!visitedLinks()) return;
       const { github: g, vercel: v } = draft;
       if (g.mode !== 'off' && !g.repo) throw new Error('GitHub 저장소를 적거나 쓰지 않음을 골라 주세요.');
       if (g.mode === 'new' && !accounts.info?.github.account) throw new Error('새 저장소를 만들려면 GitHub에 로그인해 주세요.');
@@ -153,7 +160,7 @@ export function openWizard({ state, company, tab, done }) {
     };
 
     const team = () => [
-      !ready.length && h('p.warn', 'Claude Code, Codex, Antigravity를 찾지 못했습니다. 부서는 만들 수 있지만 설치하고 로그인해야 일을 시작합니다.'),
+      !state.engines.some((e) => e.ok) && h('p.warn', 'Claude Code, Codex, Antigravity를 찾지 못했습니다. 부서는 만들 수 있지만 설치하고 로그인해야 일을 시작합니다.'),
       h('div.role.every', h('b', '모두 한 번에'), roleControls(state, every, () => {
         for (const r of draft.roles.filter((x) => !x.open)) { const { engine, model, effort, speed } = every; Object.assign(r, { engine, model, effort, speed }); }
         show();
@@ -180,6 +187,7 @@ export function openWizard({ state, company, tab, done }) {
     const rules = () => [
       h('p.hint', '여기 적은 규칙은 이 탭의 모든 세션에 들어갑니다. 만든 뒤에도 언제든 바꿀 수 있습니다.'),
       ruleEditor(draft.rules),
+      h('h3', '스킬'), skill(),
     ];
 
     const skill = () => {
@@ -187,10 +195,7 @@ export function openWizard({ state, company, tab, done }) {
       const fill = () => list.replaceChildren(skillPicker(skills, draft.skills));
       if (skills) fill();
       else api('GET', `/api/skills?company=${company.id}&cwd=${encodeURIComponent(draft.cwd.trim())}${draft.roles.filter((r) => r.enabled && (r.open?.cwd || r.cwd)).map((r) => `&also=${encodeURIComponent(r.open?.cwd || r.cwd)}`).join('')}`).then((r) => { skills = r; fill(); }, (e) => { list.textContent = e.message; });
-      return [
-        h('label.check', h('input', { type: 'checkbox', checked: draft.start, onchange: (e) => { draft.start = e.target.checked; show(); } }), '만들자마자 목표를 PL/PM에게 전달'),
-        list,
-      ];
+      return list;
     };
     show();
     return box;

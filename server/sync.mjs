@@ -1,36 +1,12 @@
 // herdr와 맞추기: 스페이스는 회사, 탭은 부서. 터미널에 열려 있던 세션을 가져오는 일도 여기서 한다.
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { ENGINE_IDS } from './engines.mjs';
 import { bad, folder } from './input.mjs';
-import { askOf } from './orchestrator.mjs';
 import { newId } from './store.mjs';
-
-const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'meow.mjs');
-const HERDR_STATE = { running: 'working', waiting: 'blocked', paused: 'blocked', done: 'idle', idle: 'idle' };
 
 export class Sync {
   constructor({ config, store, herdr, broadcast, touch }) {
     Object.assign(this, { config, store, herdr, broadcast, touch });
-    this.reported = new Map();
     this.lastView = '';
-  }
-
-  reportHerdr(dept) {
-    if (!this.herdr.connected || !dept.herdrPaneId) return;
-    const state = HERDR_STATE[dept.status] || 'idle';
-    const key = `${dept.herdrPaneId} ${state}`;
-    if (this.reported.get(dept.id) === key) return;
-    this.reported.set(dept.id, key);
-    this.herdr.report(dept.herdrPaneId, state, dept.pauseReason || (state === 'blocked' && askOf(dept)?.questions[0]?.question.slice(0, 80)) || dept.goal.slice(0, 80)).catch(() => this.reported.delete(dept.id));
-  }
-
-  // herdr는 셸만 떠 있는 창의 상태 보고를 곧 지운다. 탭에 작은 상황판을 띄워 두면 상태가 유지된다.
-  openBoard(dept) {
-    if (!dept.herdrPaneId || this.config.board === false) return;
-    const quote = (s) => `'${s.replaceAll("'", "'\\''")}'`;
-    this.herdr.runInIdleShell(dept.herdrPaneId, `env MEOW_STATE_DIR=${quote(this.config.stateDir)} MEOW_PORT=${this.config.port} ${quote(process.execPath)} ${quote(CLI)} watch ${dept.id}`)
-      .then(() => this.reported.delete(dept.id), (error) => console.error(`herdr 상황판: ${error.message}`));
   }
 
   relink(space, spaces) {
@@ -40,9 +16,7 @@ export class Sync {
 
   /** herdr의 지금 모습을 읽어 회사와 부서에 옮긴다. */
   async run() {
-    const was = this.herdr.connected;
     await this.herdr.refresh();
-    if (this.herdr.connected && !was) this.reported.clear();
     const spaces = this.herdr.workspaces();
     let changed = false;
     for (const space of spaces) {
@@ -57,10 +31,7 @@ export class Sync {
       for (const dept of this.store.deptsOf(company.id)) {
         const tab = space.tabs.find((t) => t.id === dept.herdrTabId)
           || (dept.herdrTabId && space.tabs.find((t) => t.label === dept.name && !this.store.deptsOf(company.id).some((d) => d !== dept && d.herdrTabId === t.id)));
-        const next = tab ? { herdrTabId: tab.id, herdrPaneId: tab.paneId } : { herdrPaneId: null };
-        if (tab && tab.label !== dept.name) next.name = tab.label;
-        if (Object.entries(next).some(([k, v]) => dept[k] !== v)) { Object.assign(dept, next); this.touch(dept); }
-        this.reportHerdr(dept);
+        if (tab && (dept.herdrTabId !== tab.id || dept.name !== tab.label)) { Object.assign(dept, { herdrTabId: tab.id, name: tab.label }); this.touch(dept); }
       }
     }
     if (this.herdr.connected) {

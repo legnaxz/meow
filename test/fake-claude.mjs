@@ -39,6 +39,7 @@ if (isMaster) {
   else if (input.includes('섞어서질문')) text = block({ say: '챔피언이 무엇인지는 이번에도 확인하지 못함. 리서처에게도 터미널이 없어 버튼을 누르지 못함.\n새로 알게 된 것: 같은 사이트에 내용이 다른 두 화면이 있음.\n- /en: 생일을 넣고 내 챔피언을 찾는 영어 화면임.\n- 첫 주소: 한국어 화면임. 초대 링크도 있음.\n전략서와 문구집은 이 답이 있어야 고칠 수 있음.\n챔피언이 무엇인지 알려 주시겠어요?', status: 'ask', tasks: [] });
   else if (input.includes('질문해')) text = block({ say: '조사는 끝났습니다. 시장과 예산에 따라 광고 계획이 달라집니다.', status: 'ask', questions: [{ question: '첫 시장은 어디로 할까요?', options: ['미국', '일본'] }, { question: '예산은 얼마인가요?', options: [] }], tasks: [] });
   else if (input.includes('무한')) text = block({ say: '계속합니다', status: 'working', tasks: [{ id: 'a', to: 'coder', title: '무한 반복', prompt: '무한 반복' }] });
+  else if (input.includes('모두동시에')) text = block({ say: '나눠 맡깁니다', status: 'working', tasks: ['researcher', 'planner', 'marketing', 'design', 'coder', 'builder'].map((to) => ({ to, title: to, prompt: '각자 할 일' })) });
   else if (input.includes('[사장의 지시]')) {
     text = block({
       say: '기획과 디자인을 먼저 정리하고 구현으로 넘기겠습니다.', status: 'working', project: board,

@@ -14,12 +14,6 @@ contexts = ["workspace"]
 command = ["sh", "scripts/meow.sh", "open"]
 
 [[actions]]
-id = "start"
-title = "Meow 서버 시작"
-contexts = ["workspace"]
-command = ["sh", "scripts/meow.sh", "start"]
-
-[[actions]]
 id = "stop"
 title = "Meow 서버 중지"
 contexts = ["workspace"]

@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { promoteLead } from './roles.mjs';
 import { newId } from './store.mjs';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -24,8 +23,8 @@ const RESUME = {
  * 원래 자리의 세션 파일은 건드리지 않는다. 사본은 CLI가 오래된 세션을 지웠을 때 되돌려 놓는 데 쓴다.
  */
 export class Archives {
-  constructor({ stateDir, store, herdr, orchestrator, engines, syncHerdr, openBoard }) {
-    Object.assign(this, { store, herdr, orchestrator, engines, syncHerdr, openBoard });
+  constructor({ stateDir, store, herdr, orchestrator, engines, syncHerdr }) {
+    Object.assign(this, { store, herdr, orchestrator, engines, syncHerdr });
     this.dir = path.join(stateDir, 'archives');
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     this.busy = new Set();
@@ -83,9 +82,8 @@ export class Archives {
       for (const pane of tab.panes) {
         const info = await this.herdr.request('pane.process_info', { pane_id: pane.id }).then((r) => r.process_info, () => null);
         const front = (info?.foreground_processes || []).filter((p) => p.pid !== info.shell_pid && !SHELL.test(path.basename(p.name || '')));
-        const board = Boolean(dept) && front.some((p) => p.argv?.includes('watch') && p.argv.includes(dept.id));
         const session = RESUME[pane.session?.agent] && !/[\u0000-\u001f]/.test(pane.session.value) ? pane.session : null;
-        panes.push({ cwd: pane.cwd, label: pane.label, board, session, agent: board ? null : pane.agent, program: board || session ? null : front[0]?.cmdline?.slice(0, 200) || null, working: !board && pane.status === 'working' });
+        panes.push({ cwd: pane.cwd, label: pane.label, session, agent: pane.agent, program: session ? null : front[0]?.cmdline?.slice(0, 200) || null, working: pane.status === 'working' });
       }
       tabs.push({ id: newId('t'), name: tab.label, cwd: dept ? dept.cwd || company.cwd : tab.cwd || company.cwd, dept, panes, layout: treeOf(tab.panes.map((p) => p.rect)) });
     }
@@ -294,16 +292,14 @@ export class Archives {
             if (root) { await this.herdr.renameTab(root.tabId, tab.name); root = null; }
           }
           const paneIds = place ? await this.rebuild(place.paneId, tab) : [];
-          const board = Math.max(0, tab.panes.findIndex((p) => p.board));
           if (tab.dept) {
-            const dept = { ...tab.dept, id: deptId, companyId: company.id, cwd: tab.cwd === company.cwd ? null : tab.cwd, herdrTabId: place?.tabId || null, herdrPaneId: paneIds[board] || null };
+            const dept = { ...tab.dept, id: deptId, companyId: company.id, cwd: tab.cwd === company.cwd ? null : tab.cwd, herdrTabId: place?.tabId || null };
             for (const role of dept.roles) if (lost.has(role.sessionId)) role.sessionId = null;
-            promoteLead(dept);
             this.store.depts.set(dept.id, dept);
             this.orchestrator.touch(dept);
             this.store.flush(dept.id);
           }
-          made.push({ tab, place, paneIds, board, deptId, lost, notes });
+          made.push({ tab, place, paneIds, deptId, lost, notes });
           a.tabs = a.tabs.filter((t) => t !== tab);
           this.write(a); // 도중에 꺼져도 같은 탭이 두 번 생기지 않게 탭마다 저장한다
         } catch (error) {
@@ -342,10 +338,9 @@ export class Archives {
   }
 
   /** 터미널의 에이전트를 다시 열고, 탭과 세션이 실제로 살아났는지 확인한다. */
-  async wake({ tab, place, paneIds, board, deptId, lost, notes }) {
+  async wake({ tab, place, paneIds, deptId, lost, notes }) {
     let ok = true;
     const dept = deptId && this.store.depts.get(deptId);
-    if (dept && !tab.panes[board]?.session) this.openBoard(dept);
     await Promise.all(tab.panes.map(async (pane, i) => {
       if (!pane.session || !paneIds[i] || lost.has(pane.session.value)) return;
       const command = [...RESUME[pane.session.agent], pane.session.value].map(quote).join(' ');
