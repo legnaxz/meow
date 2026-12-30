@@ -22,6 +22,7 @@ export class Engines {
   }
 
   async detect() {
+    this.stamp = this.files();
     this.aside.bin = which('aside', this.env.PATH);
     await Promise.all(Object.entries(ENGINES).map(async ([id, spec]) => {
       const bin = which(id, this.env.PATH);
@@ -31,6 +32,25 @@ export class Engines {
       this.found[id] = { ok: Boolean(version) && !problem, bin, version: version.trim().split('\n').pop(), help, problem };
     }));
     return this.list();
+  }
+
+  /** 설치된 CLI 파일의 위치와 바뀐 시각. CLI를 실행하지 않고도 새로 깔렸는지 안다. */
+  files() {
+    return [...Object.keys(ENGINES), 'aside'].map((name) => { const bin = which(name, this.env.PATH); return bin ? `${bin} ${fs.statSync(bin).mtimeMs}` : ''; }).join('\n');
+  }
+
+  /** 달라진 것이 있을 때만 다시 찾는다. 로그인해야 나오는 목록은 비어 있는 동안에만 다시 묻는다. */
+  async refresh() {
+    if (this.scan || Date.now() - (this.scanned || 0) < 5000) return false;
+    const look = async () => {
+      const before = JSON.stringify([this.list(), this.aside]);
+      const fresh = this.files() !== this.stamp;
+      if (fresh) await this.detect();
+      if (fresh || this.aside.bin || this.list().some((e) => e.ok && !e.models.length)) await this.loadModels();
+      return JSON.stringify([this.list(), this.aside]) !== before;
+    };
+    this.scan = look();
+    try { return await this.scan; } finally { this.scan = null; this.scanned = Date.now(); }
   }
 
   /** 모델 목록은 로그인과 네트워크에 따라 느릴 수 있어 따로 읽는다. 실패하면 직접 입력만 남는다. */
@@ -57,7 +77,7 @@ export class Engines {
     const engine = this.found[role.engine];
     if (!engine?.ok) {
       const label = ENGINES[role.engine]?.label || role.engine;
-      return { stop() {}, done: Promise.resolve({ ok: false, error: engine?.problem || `${label} CLI를 찾지 못했습니다. 설치하고 로그인한 뒤 서버를 다시 시작해 주세요.` }) };
+      return { stop() {}, done: Promise.resolve({ ok: false, error: engine?.problem || `${label} CLI를 찾지 못했습니다. 설치하고 로그인한 뒤 이 화면으로 돌아와 다시 시켜 주세요.` }) };
     }
     const plan = ENGINES[role.engine].plan({ dept, role, cwd, text, skills, buildSystem, dataServer, sources, secrets: secretFiles(this.stateDir), help: engine.help, asideBin: this.aside.bin, pluginDir: path.join(this.stateDir, 'plugins', dept.id, role.id) });
     return launch(engine.bin, plan, cwd, this.env, onEvent);
@@ -167,7 +187,7 @@ const ENGINES = {
   agy: {
     label: 'Antigravity', plan: agyPlan, efforts: LEVELS, speeds: [],
     speedNote: 'agy에는 속도 옵션이 없습니다. Flash나 Helium처럼 빠른 모델을 고르세요.',
-    check: (help) => (help && !(help.includes('--settings') && help.includes('--input-format')) ? 'agy가 오래된 버전입니다. agy update를 실행한 뒤 서버를 다시 시작해 주세요.' : null),
+    check: (help) => (help && !(help.includes('--settings') && help.includes('--input-format')) ? 'agy가 오래된 버전입니다. agy update를 실행한 뒤 이 화면으로 돌아와 주세요.' : null),
     models: async (run) => parseAgyModels(await run(['models'])),
   },
 };

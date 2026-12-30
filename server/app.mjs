@@ -46,9 +46,9 @@ export async function startApp(overrides = {}) {
   const accounts = new Accounts({ env: engines.env || process.env, stateDir: config.stateDir });
   const access = new Access({ config, devices, tailnet });
   const sync = new Sync({ config, store, herdr, broadcast, touch: (dept) => orchestrator.touch(dept) });
-  const orchestrator = new Orchestrator({ store, engines, dataFor, emit: (dept) => { broadcast({ type: 'dept', id: dept.id }); sync.reportHerdr(dept); } });
+  const orchestrator = new Orchestrator({ store, engines, dataFor, emit: (dept) => broadcast({ type: 'dept', id: dept.id }) });
   const vercel = new Vercel({ accounts, git, store, touch: (dept) => orchestrator.touch(dept) });
-  const archives = new Archives({ stateDir: config.stateDir, store, herdr, orchestrator, engines, syncHerdr: () => sync.run(), openBoard: (dept) => sync.openBoard(dept) });
+  const archives = new Archives({ stateDir: config.stateDir, store, herdr, orchestrator, engines, syncHerdr: () => sync.run() });
 
   const deptOf = (id) => { const d = store.depts.get(id); if (!d) throw new HttpError(404, '부서를 찾지 못했습니다.'); return d; };
   const companyOf = (id) => { const c = store.company(id); if (!c) throw new HttpError(404, '회사를 찾지 못했습니다.'); return c; };

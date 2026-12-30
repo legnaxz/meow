@@ -32,8 +32,8 @@ export default (ctx) => {
   return {
     'GET /api/state': () => stateView(),
 
-    // CLI를 새로 설치하거나 로그인한 뒤 서버를 끄지 않고 다시 찾는다.
-    'POST /api/engines': async () => { await engines.detect(); await engines.loadModels(); broadcast({ type: 'state' }); },
+    // 화면으로 돌아올 때마다 부른다. 새로 설치하거나 로그인한 CLI가 있을 때만 알린다.
+    'POST /api/engines': async () => { if (await engines.refresh?.()) broadcast({ type: 'state' }); },
 
     'POST /api/companies': async (_, body) => {
       const name = text(body.name, '회사 이름', 80);

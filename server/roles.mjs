@@ -15,24 +15,9 @@ export const ROLE_PRESETS = [
   { kind: 'builder', name: '빌더', perm: 'exec', brief: '코드를 합쳐 빌드, 테스트, 실행까지 확인하고 문제를 구체적으로 보고한다. 배포는 사장이 지시했을 때만 한다.' },
 ];
 
-const OLD_LEAD = {
-  name: '프롬프트 마스터',
-  brief: '사장의 지시를 해석해 팀원별 프롬프트로 쪼개고, 보고를 검토해 목표에 닿을 때까지 다음 지시를 내린다. 직접 만들지 않고 팀원에게 맡긴다.',
-};
-
-/** 예전에 만든 부서의 프롬프트 마스터를 한 번만 PL/PM으로 올린다. 사장이 직접 고친 이름과 맡은 일은 그대로 둔다. */
-export function promoteLead(dept) {
-  if (dept.led) return;
-  dept.led = true;
-  const lead = dept.roles.find((r) => r.kind === 'master');
-  for (const key of ['name', 'brief']) if (lead?.[key] === OLD_LEAD[key]) lead[key] = ROLE_PRESETS[0][key];
-}
-
 export const PERMS = { read: '읽기만', edit: '파일 수정', exec: '파일 수정과 명령 실행' };
 
 export const RULE_PRESETS = [
   '모든 보고와 문서는 한국어로 쓴다.',
-  '실행해 보지 않은 것은 확인하지 못했다고 적는다.',
-  '기존 파일을 지우거나 크게 바꾸기 전에 보고에 이유를 적는다.',
   '배포, 결제, 외부 발송은 사장의 지시가 있을 때만 한다.',
 ];

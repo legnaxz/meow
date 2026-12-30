@@ -44,7 +44,7 @@ const STEP = { todo: '예정', doing: '진행 중', done: '완료' };
 export function board(dept, { lead, fileButton, onRequest }) {
   const project = dept.project;
   const files = dept.deliverables;
-  const results = files.length > 0 && [h('h3', '결과물'), h('div.files', files.slice(-5).reverse().map((f) => fileButton(f))), files.length > 5 && h('p.hint', `나머지 ${files.length - 5}개는 산출물 패널에 있습니다.`)];
+  const results = files.length > 0 && [h('h3', '결과물'), h('div.files', files.slice(-5).reverse().map((f) => fileButton(f))), files.length > 5 && h('details', h('summary', `이전 결과물 ${files.length - 5}개`), h('div.files', files.slice(0, -5).reverse().map((f) => fileButton(f))))];
   if (!project) {
     const quiet = !dept.paused && dept.status !== 'running' && dept.prompts.some((p) => p.kind === 'order');
     return [h('header', h('h2', '프로젝트 현황')),

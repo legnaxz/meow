@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { newId } from './store.mjs';
 import { guessQuestions, parseMaster, rulesText, systemPrompt } from './harness.mjs';
-import { promoteLead } from './roles.mjs';
 import { listSkills } from './skills.mjs';
 
 const MAX_LOG = 300;
@@ -24,7 +23,7 @@ export class Orchestrator {
     this.dataFor = dataFor;
     this.running = new Map(); // 부서와 팀원 → { handle, why }. 팀원 번호는 부서마다 같을 수 있다.
     this.frozen = new Set(); // 보관하는 중이라 새 일을 시작하지 않는 부서
-    for (const dept of store.depts.values()) { promoteLead(dept); this.recover(dept); }
+    for (const dept of store.depts.values()) this.recover(dept);
   }
 
   /** 서버가 꺼질 때 돌던 작업은 대기로 돌리고, 사장이 계속을 누를 때까지 멈춰 둔다. */
@@ -39,8 +38,8 @@ export class Orchestrator {
     const now = Date.now();
     const dept = {
       id: newId('dept'), createdAt: now, prompts: [], history: [], seq: 0, round: 0, paused: false, pauseReason: '', masterStatus: 'idle',
-      herdrTabId: null, herdrPaneId: null, deliverables: [], project: null, led: true, ...input,
-      limits: { rounds: 12, parallel: 3, ...input.limits },
+      herdrTabId: null, deliverables: [], project: null, ...input,
+      limits: { rounds: 12 },
       harness: { version: 1, at: now, rules: [], skills: {}, ...input.harness },
     };
     this.snapshotHarness(dept, '처음 세팅');
@@ -176,10 +175,9 @@ export class Orchestrator {
         this.masterTurn(dept, lead, orders, reports);
       }
     }
+    // 사장이 직접 시킨 일이 먼저다. 팀원 한 명은 한 번에 하나만 하므로 동시에 하는 일은 팀원 수를 넘지 않는다.
     for (const task of [...tasks.filter((p) => p.direct), ...tasks.filter((p) => !p.direct)]) {
       if (task.status !== 'queued' || this.running.has(keyOf(dept, task.to))) continue;
-      const active = dept.roles.filter((r) => r.kind !== 'master' && this.running.has(keyOf(dept, r.id))).length;
-      if (!task.direct && active >= dept.limits.parallel) break;
       if (task.after.every((id) => find(dept, id)?.status === 'done')) this.workerTurn(dept, task);
     }
     this.touch(dept);

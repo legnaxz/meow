@@ -10,13 +10,15 @@ import { repoChoice, vercelChoice } from './accounts.mjs';
 export default (ctx) => {
   const { config, store, herdr, orchestrator, data, sync, broadcast, companyOf, deptOf, cwdOf, rootsOf, git, vercel, accounts } = ctx;
 
+  // 이름을 비워 두면 목표의 첫 줄에서 딴다.
+  const nameFrom = (goal) => goal.split('\n')[0].replace(/[.!?\s]+$/, '').slice(0, 24).trim() || '새 부서';
   const ownFolder = (role, base) => { if (role.cwd === base) role.cwd = null; };
 
   return {
     'POST /api/depts': async (_, body) => {
       const company = companyOf(body.companyId);
-      const name = text(body.name, '부서 이름', 80);
       const goal = text(body.goal, '목표', 8000);
+      const name = String(body.name || '').trim() ? text(body.name, '부서 이름', 80) : nameFrom(goal);
       const roles = rolesFrom(body.roles);
       // 이미 있던 탭을 세팅하면서 폴더를 따로 정하지 않았으면 그 탭이 있던 폴더를 쓴다.
       const tabCwd = body.herdrTabId && herdr.workspaces().flatMap((s) => s.tabs).find((t) => t.id === String(body.herdrTabId))?.cwd;
@@ -24,6 +26,8 @@ export default (ctx) => {
       if (cwd === company.cwd) cwd = null;
       if (!cwd) folder(company.cwd);
       const repo = await plainErrors(() => repoChoice(body.github, accounts));
+      // 마법사에서 저장소를 정하지 않았으면 작업 폴더에 이미 이어진 저장소를 쓴다. 팀은 저장소가 있어야 푸시 규칙을 받는다.
+      const found = body.github ? null : (await git.info(cwd || company.cwd)).remotes[0];
       const publish = vercelChoice(body.vercel, repo?.repo);
       const imported = (Array.isArray(body.roles) ? body.roles : []).map((r, i) => (r.paneId && roles[i].enabled ? [roles[i], String(r.paneId)] : null)).filter(Boolean);
       for (const [role, pane] of imported) sync.adopt(role, pane, String(body.herdrTabId));
@@ -33,24 +37,21 @@ export default (ctx) => {
       if (repo) await plainErrors(() => git.start(cwd || company.cwd, repo));
       if (publish?.mode === 'push') publish.problem = await vercel.connect(publish, repo.repo).then(() => null, (error) => ({ text: error.message, link: error.link || null }));
       let tabId = null;
-      let paneId = null;
       if (herdr.connected && company.herdrId) {
         if (body.herdrTabId) {
           tabId = String(body.herdrTabId);
           if ([...store.depts.values()].some((d) => d.herdrTabId === tabId)) throw bad('이미 부서가 있는 탭입니다.');
-          paneId = herdr.workspaces().flatMap((s) => s.tabs).find((t) => t.id === tabId)?.paneId || null;
           await herdr.renameTab(tabId, name);
         } else {
-          ({ tabId, paneId } = await herdr.createTab(company.herdrId, name, cwd || company.cwd));
+          ({ tabId } = await herdr.createTab(company.herdrId, name, cwd || company.cwd));
         }
       }
       if (company.auto) { delete company.auto; store.saveCompanies(); }
       const dept = orchestrator.createDept({
-        companyId: company.id, name, goal, cwd, roles: kept, git: repo ? { repo: repo.repo } : undefined, vercel: publish || undefined, herdrTabId: tabId, herdrPaneId: paneId,
+        companyId: company.id, name, goal, cwd, roles: kept, git: repo || found ? { repo: repo?.repo || found } : undefined, vercel: publish || undefined, herdrTabId: tabId,
         harness: { rules: rulesFrom(body.rules), skills: choicesFrom(body.skills) },
       });
       await Promise.all(imported.map(([, pane]) => sync.quitPane(pane)));
-      sync.openBoard(dept);
       await sync.run();
       if (body.start) orchestrator.command(dept, `목표를 이루기 위한 일을 시작해라.\n\n목표: ${goal}`);
       broadcast({ type: 'state' });
@@ -100,7 +101,6 @@ export default (ctx) => {
       dept.roles.push(role);
       orchestrator.touch(dept);
       await sync.quitPane(String(body.paneId));
-      if (body.paneId === dept.herdrPaneId) sync.openBoard(dept);
       return { id: role.id };
     },
 

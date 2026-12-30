@@ -90,9 +90,4 @@ export class Herdr {
     }
     return false;
   }
-
-  /** herdr 사이드바에 부서 상태를 보여 준다. */
-  report(paneId, state, message) {
-    return this.request('pane.report_agent', { pane_id: paneId, source: 'custom:meow', agent: 'meow', state, message });
-  }
 }
