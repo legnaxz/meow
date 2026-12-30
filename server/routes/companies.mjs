@@ -22,7 +22,7 @@ export default (ctx) => {
         const space = spaces.find((s) => s.id === c.herdrId);
         return {
           id: c.id, name: c.name, cwd: c.cwd, linked: Boolean(space),
-          depts: depts.map((d) => ({ id: d.id, name: d.name, status: d.status, goal: d.goal, asking: Boolean(askOf(d)) })),
+          depts: depts.map((d) => ({ id: d.id, name: d.name, status: d.status, goal: d.goal, asking: d.works.some((w) => !w.paused && askOf(w)), works: d.works.length })),
           newTabs: (space?.tabs || []).filter((t) => !depts.some((d) => d.herdrTabId === t.id)).map((t) => ({ id: t.id, label: t.label, cwd: t.cwd, restored: archives.restoredTabs.has(t.id), sessions: sync.openSessions(t.panes) })),
         };
       }),

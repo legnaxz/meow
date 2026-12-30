@@ -8,7 +8,7 @@ export function gitPanel(dept) {
   if (panel?.id !== dept.id) { panel = build(dept.id); panel.begin(dept); }
   if (!panel.root.isConnected) panel.accounts.load();
   const stamp = JSON.stringify([dept.git, dept.cwd]);
-  const work = dept.prompts.filter((p) => p.endedAt).length; // 팀이 일을 끝내면 커밋이 생겼을 수 있다
+  const work = dept.ended; // 팀이 일을 끝내면 커밋이 생겼을 수 있다
   if (panel.stamp !== stamp || panel.work !== work) { Object.assign(panel, { stamp, work, dept }); panel.load(); }
   return panel.root;
 }

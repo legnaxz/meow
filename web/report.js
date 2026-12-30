@@ -47,15 +47,15 @@ export function board(dept, { lead, fileButton, onRequest }) {
   const results = files.length > 0 && [h('h3', '결과물'), h('div.files', files.slice(-5).reverse().map((f) => fileButton(f))), files.length > 5 && h('details', h('summary', `이전 결과물 ${files.length - 5}개`), h('div.files', files.slice(0, -5).reverse().map((f) => fileButton(f))))];
   if (!project) {
     const quiet = !dept.paused && dept.status !== 'running' && dept.prompts.some((p) => p.kind === 'order');
-    return [h('header', h('h2', '프로젝트 현황')),
+    return [h('header', h('h2', '작업 현황')),
       h('p.hint', `${lead.name}의 다음 보고부터 단계, 완료 기준, 위험이 여기에 정리됩니다.`),
       quiet && h('button', { onclick: act(onRequest) }, '지금 정리해 달라고 하기'), results];
   }
   const { now, doneWhen = [], steps = [], risks = [] } = project;
   const passed = steps.filter((s) => s.state === 'done').length;
   return [
-    h('header', h('h2', '프로젝트 현황'), steps.length > 0 && h('small', `${steps.length}단계 중 ${passed}단계 완료`)),
-    project.stale && h('p.stale', `목표가 바뀌었습니다. ${lead.name}의 다음 보고에서 계획을 맞춥니다.`),
+    h('header', h('h2', '작업 현황'), steps.length > 0 && h('small', `${steps.length}단계 중 ${passed}단계 완료`)),
+    project.stale && h('p.stale', `부서의 목표가 바뀌었습니다. ${lead.name}의 다음 보고에서 계획을 맞춥니다.`),
     now && h('p.now', now),
     steps.length > 0 && h('ol.steps-of', { 'aria-label': '단계' }, steps.map((s) => h(`li.${s.state}`, h('b', s.title), h('em', STEP[s.state]), s.note && h('small', s.note)))),
     risks.length > 0 && [h('h3', `위험 ${risks.length}`), h('ul.risks', risks.map((r) => h('li', h('b', r.risk), r.plan && h('small', r.plan))))],

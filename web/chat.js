@@ -12,7 +12,7 @@ export function openChat({ dept: first, id, prompt, fileButton, onSettings, onCl
   let all = false;
   let drawn = '';
   const picked = new Map(); // 직접 펼치거나 접은 작업
-  const draftKey = `${dept.id}/${id}`;
+  const draftKey = `${dept.id}/${dept.work}/${id}`;
   const role = () => dept.roles.find((r) => r.id === id);
   const who = (from) => ({ boss: '사장', team: '팀 보고' })[from] || dept.roles.find((r) => r.id === from)?.name || from;
 
@@ -23,7 +23,7 @@ export function openChat({ dept: first, id, prompt, fileButton, onSettings, onCl
   const sending = act(async () => {
     const text = input.value;
     if (!text.trim()) return;
-    await api('POST', `/api/depts/${dept.id}/command`, { text, to: role().kind === 'master' ? undefined : id });
+    await api('POST', `/api/depts/${dept.id}/command`, { work: first.work, text, to: role().kind === 'master' ? undefined : id });
     if (input.value === text) { input.value = ''; drafts.delete(draftKey); }
     log.scrollTop = log.scrollHeight;
     input.focus();
@@ -50,7 +50,7 @@ export function openChat({ dept: first, id, prompt, fileButton, onSettings, onCl
     title.replaceChildren(mark(r.engine), h('h2', r.name), h(`em.${r.busy ? 'running' : 'idle'}`, r.busy ? '진행 중' : r.sessionId ? '쉬는 중' : '시작 전'),
       h('small.mono', [engineName(r.engine), r.model || r.activeModel, r.effort, r.sessionId && `세션 ${r.sessionId.slice(0, 8)}`].filter(Boolean).join(' · ')));
     input.placeholder = r.kind === 'master' ? `${r.name}에게 지시하거나 물어보기` : `${r.name}에게 직접 지시하기`;
-    note.textContent = r.busy ? '지금 하는 일이 끝나면 이어서 처리합니다.' : dept.paused ? '부서가 멈춰 있습니다. 보내면 다시 움직입니다.' : r.kind === 'master' ? 'Enter로 보내고 Shift+Enter로 줄을 바꿉니다.' : 'Enter로 보냅니다. 결과는 PL/PM도 다음 턴에 압니다.';
+    note.textContent = r.busy ? '지금 하는 일이 끝나면 이어서 처리합니다.' : dept.paused ? '이 작업이 멈춰 있습니다. 보내면 다시 움직입니다.' : r.kind === 'master' ? 'Enter로 보내고 Shift+Enter로 줄을 바꿉니다.' : 'Enter로 보냅니다. 결과는 PL/PM도 다음 턴에 압니다.';
     const list = dept.prompts.filter((p) => p.to === id && ['order', 'task', 'review'].includes(p.kind));
     const next = JSON.stringify([all, r.name, r.busy, r.activity, dept.ask, list]);
     if (next === drawn) return; // 고른 글자와 펼친 글을 지키려고 바뀐 때만 다시 그린다
@@ -60,7 +60,7 @@ export function openChat({ dept: first, id, prompt, fileButton, onSettings, onCl
     const open = new Set([...log.querySelectorAll('.fold[open]')].map((d) => d.dataset.id));
     const from = all ? 0 : Math.max(0, Math.min(list.length - SHOWN, prompt ? list.findIndex((p) => p.id === prompt) : Infinity));
     log.replaceChildren(
-      ...(list.length ? [h('h3.count', `최근 작업 ${list.length}건`)] : []),
+      ...(list.length ? [h('h3.count', `최근 일감 ${list.length}건`)] : []),
       ...(from > 0 ? [h('button', { onclick: () => { all = true; draw(); } }, `이전 ${from}건 보기`)] : []),
       ...(list.length ? [] : [h('p.hint', `아직 받은 프롬프트가 없습니다. ${r.brief}`)]),
       ...list.slice(from).map((p) => turn(p, r, open, p === list.at(-1))));
@@ -86,7 +86,7 @@ export function openChat({ dept: first, id, prompt, fileButton, onSettings, onCl
       p.error && h('pre.err', p.error),
       p.files.length > 0 && h('div.files', p.files.map((f) => fileButton(f))),
       p.status === 'running' && h('div.live', h('i', { 'aria-hidden': 'true' }), h('span', '일하는 중 · ', elapsed(p.startedAt || p.at))),
-      p.kind === 'task' && ['queued', 'running'].includes(p.status) && h('button', { onclick: act(() => api('POST', `/api/depts/${dept.id}/cancel`, { promptId: p.id })) }, '이 작업 취소')));
+      p.kind === 'task' && ['queued', 'running'].includes(p.status) && h('button', { onclick: act(() => api('POST', `/api/depts/${dept.id}/cancel`, { work: first.work, promptId: p.id })) }, '이 일감 취소')));
     return box;
   }
 
@@ -96,5 +96,5 @@ export function openChat({ dept: first, id, prompt, fileButton, onSettings, onCl
   const target = prompt && log.querySelector(`[data-id="${prompt}"]`);
   if (target) { target.classList.add('here'); target.scrollIntoView({ block: 'start' }); } else log.scrollTop = log.scrollHeight;
   input.focus();
-  return { id, close, update(next) { dept = next; draw(); } };
+  return { id, close, update(next) { if (next.work !== first.work) return; dept = next; draw(); } };
 }
