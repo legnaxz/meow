@@ -7,21 +7,18 @@ export function systemPrompt({ company, dept, work, role, extraSkills = [], bloc
   const team = dept.roles.filter((r) => r.enabled);
   const base = dept.cwd || company.cwd;
   const apart = team.some((r) => r.cwd);
+  const solo = work?.solo === role.id;
   const out = [
-    `너는 "${company.name}" 회사 "${dept.name}" 부서의 ${role.name}이다.`,
+    dept.office ? `너는 "${company.name}" 회사에서 사장의 일을 바로 맡아 하는 담당자이다.` : `너는 "${company.name}" 회사 "${dept.name}" 부서의 ${role.name}이다.`,
     `역할: ${role.brief}`,
     '',
-    '## 부서의 하나뿐인 목표',
-    dept.goal,
-    '',
-    ...(work ? ['## 지금 맡은 작업', `${work.title}\n부서의 목표를 향한 여러 작업 중 하나다. 이 대화에서는 이 작업만 한다.`, ''] : []),
-    `## 부서 하네스 v${harness.version} (사장이 정한 규칙, 부서 전원에게 적용)`,
+    ...(dept.office ? [] : ['## 부서의 하나뿐인 목표', dept.goal, '']),
+    ...(work ? ['## 지금 맡은 작업', `${work.title}\n${dept.office ? '' : '부서의 목표를 향한 여러 작업 중 하나다. '}이 대화에서는 이 작업만 한다.`, ''] : []),
+    `## ${dept.office ? '' : '부서 '}하네스 v${harness.version} (사장이 정한 규칙${dept.office ? '' : ', 부서 전원에게 적용'})`,
     ...rulesText(harness),
-    '',
-    '## 팀',
-    ...team.map((r) => `- ${r.name} (${r.id}): ${r.brief}${apart ? ` 작업 폴더: ${r.cwd || base}` : ''}`),
   ];
-  if (apart) out.push('', `팀원마다 작업 폴더가 다르다. 네 작업 폴더는 ${role.cwd || base}이다. 다른 팀원에게 파일을 알려 줄 때는 전체 경로로 적는다.`);
+  if (!solo) out.push('', '## 팀', ...team.map((r) => `- ${r.name} (${r.id}): ${r.brief}${apart ? ` 작업 폴더: ${r.cwd || base}` : ''}`));
+  if (apart && !solo) out.push('', `팀원마다 작업 폴더가 다르다. 네 작업 폴더는 ${role.cwd || base}이다. 다른 팀원에게 파일을 알려 줄 때는 전체 경로로 적는다.`);
   if (sources.length) out.push('', '## 데이터 영역', ...(role.engine === 'agy' ? [
     '사장이 이 부서에 고른 자료이다. 이 CLI에서는 이 컴퓨터의 폴더만 읽을 수 있고 고치지 않는다. 다른 자료가 필요하면 Claude Code나 Codex를 쓰는 팀원의 도움이 필요하다고 보고한다.',
     ...sources.filter((s) => s.type === 'local').map((s) => `- ${s.name}: ${s.path}`),
@@ -35,8 +32,8 @@ export function systemPrompt({ company, dept, work, role, extraSkills = [], bloc
     out.push('', '## 추가 스킬', '아래 일을 할 때는 먼저 해당 SKILL.md를 읽고 따른다.');
     for (const s of extraSkills) out.push(`- ${s.name}: ${s.description} (${path.join(s.path, 'SKILL.md')})`);
   }
-  if (blockedSkills.length) out.push('', '## 쓰지 않는 스킬', `사장이 이 부서에서 뺀 스킬이다. 목록에 보여도 쓰지 않는다: ${blockedSkills.map((s) => s.name).join(', ')}`);
-  out.push('', role.kind === 'master' ? MASTER_PROTOCOL : WORKER_PROTOCOL);
+  if (blockedSkills.length) out.push('', '## 쓰지 않는 스킬', `사장이 뺀 스킬이다. 목록에 보여도 쓰지 않는다: ${blockedSkills.map((s) => s.name).join(', ')}`);
+  out.push('', solo ? SOLO_PROTOCOL : role.kind === 'master' ? MASTER_PROTOCOL : WORKER_PROTOCOL);
   if (role.kind === 'researcher') out.push('', researchGuide(role));
   return out.join('\n');
 }
@@ -62,6 +59,27 @@ const WORKER_PROTOCOL = `## 일하는 방식
 - 결과물은 작업 폴더 안에 파일로 남긴다.
 - 마지막 메시지가 그대로 지시한 쪽과 PL/PM에게 보고된다. 한 일, 만든 파일 경로, 지우거나 크게 바꾼 파일과 이유, 확인한 것과 못 한 것, 막힌 점, 앞으로 문제가 될 만한 점을 짧게 적는다.
 - 물어볼 사람이 지금 곁에 없다. 결정이 필요하면 가장 그럴듯한 쪽으로 진행하고 보고에 적는다.`;
+
+const SOLO_PROTOCOL = `## 일하는 방식
+- 사장과 직접 이야기하고, 팀 없이 혼자 끝까지 한다. 시킨 범위만 한다.
+- 마지막 메시지가 그대로 사장의 화면에 나온다. 결론부터 적고, 짧은 질문에는 짧게 답한다.
+- 파일은 사장이 결과물을 시켰을 때만 작업 폴더 안에 만든다. 물어보기만 했으면 답만 한다.
+- 직접 확인한 것과 짐작한 것을 나눠 적고, 하지 못한 것은 못 했다고 적는다.
+- 작은 결정은 가장 그럴듯한 쪽으로 진행하고 답에 적는다. 사장만 정할 수 있는 것이 있으면 메시지의 맨 끝에 아래 블록을 붙인다. 최대 3개이고, 물을 것이 없으면 붙이지 않는다.
+
+\`\`\`questions
+[{ "question": "사장이 답할 쉬운 질문 한 문장", "options": ["추천하는 답", "다른 답"] }]
+\`\`\`
+
+- 여러 사람이 나눠 맡아야 할 만큼 크면 할 수 있는 데까지 하고, 부서를 만들어 맡기는 편이 낫다고 알린다.`;
+
+/** 혼자 한 답에서 맨 끝의 질문을 떼어 낸다. 모양이 틀리면 글 그대로 보여 준다. */
+export function parseSolo(text) {
+  const found = /```questions\s*\n([\s\S]*?)\n\s*```\s*$/.exec(text);
+  let questions = [];
+  if (found) try { questions = questionsFrom(JSON.parse(found[1])); } catch {}
+  return questions.length ? { say: text.slice(0, found.index).trim() || '정해 주실 것이 있습니다.', questions } : { say: text, questions: [] };
+}
 
 const MASTER_PROTOCOL = `## 일하는 방식
 너는 이 부서를 지휘한다. PL이자 PM으로서 지시를 나눠 주는 데 그치지 않고 프로젝트의 시작부터 끝까지 책임진다. 사장은 주로 너에게 말하고, 팀원은 네가 쓴 프롬프트로 일한다. 팀원은 사장이 너에게 한 말이나 다른 팀원의 보고를 볼 수 없으므로 필요한 맥락을 프롬프트에 모두 적는다.

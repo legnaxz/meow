@@ -21,6 +21,7 @@ import depts from './routes/depts.mjs';
 import devicesAndData from './routes/devices.mjs';
 import files from './routes/files.mjs';
 import gitRoutes from './routes/git.mjs';
+import { listSkills, withBuiltin } from './skills.mjs';
 import { Store } from './store.mjs';
 import { Sync } from './sync.mjs';
 import { Tailnet } from './tailnet.mjs';
@@ -32,6 +33,7 @@ const DATA_MCP = path.join(path.dirname(fileURLToPath(import.meta.url)), 'data-m
 export async function startApp(overrides = {}) {
   const config = { ...loadConfig(), ...overrides };
   KEPT.add(config.stateDir);
+  const skillsFor = (cwd) => withBuiltin(listSkills(cwd), engines.builtin);
   const engines = overrides.engines || new Engines({ PATH: await loginPath(), stateDir: config.stateDir });
   await engines.detect?.();
   const store = new Store(config.stateDir);
@@ -47,7 +49,7 @@ export async function startApp(overrides = {}) {
   const accounts = new Accounts({ env: engines.env || process.env, stateDir: config.stateDir });
   const access = new Access({ config, devices, tailnet });
   const sync = new Sync({ config, store, herdr, broadcast, touch: (dept) => orchestrator.touch(dept) });
-  const orchestrator = new Orchestrator({ store, engines, dataFor, parallel: config.parallel, emit: (dept) => broadcast({ type: 'dept', id: dept.id }) });
+  const orchestrator = new Orchestrator({ store, engines, dataFor, skillsFor, parallel: config.parallel, emit: (dept) => broadcast({ type: 'dept', id: dept.id }) });
   const vercel = new Vercel({ accounts, git, store, touch: (dept) => orchestrator.touch(dept) });
   const archives = new Archives({ stateDir: config.stateDir, store, herdr, orchestrator, engines, syncHerdr: () => sync.run() });
 
@@ -57,8 +59,16 @@ export async function startApp(overrides = {}) {
   const cwdOf = (dept) => dept.cwd || companyOf(dept.companyId).cwd;
   const rootsOf = (dept) => [...new Set([cwdOf(dept), ...dept.roles.map((r) => r.cwd).filter(Boolean)])];
 
+  /** 부서의 기록을 지운다. 작업 폴더와 herdr 탭은 그대로 둔다. */
+  const dropDept = (dept) => {
+    for (const work of dept.works) { work.paused = true; orchestrator.interrupt(dept, work, 'cancel'); }
+    store.removeDept(dept.id);
+    fs.rmSync(path.join(config.stateDir, 'plugins', dept.id), { recursive: true, force: true });
+    for (const role of dept.roles) fs.rmSync(path.join(config.stateDir, 'data-keys', `${dept.id}-${role.id}.json`), { force: true });
+  };
+
   // 주소를 맡은 파일들이 함께 쓰는 것. port는 서버가 켜진 뒤에 정해지므로 ctx.port로 읽는다.
-  const ctx = { port: config.port, config, engines, store, herdr, clients, broadcast, devices, google, data, tailnet, git, accounts, vercel, access, sync, orchestrator, archives, deptOf, workIn, companyOf, cwdOf, rootsOf };
+  const ctx = { port: config.port, config, engines, store, herdr, clients, broadcast, devices, google, data, tailnet, git, accounts, vercel, access, sync, orchestrator, archives, deptOf, workIn, companyOf, cwdOf, rootsOf, dropDept, skillsFor };
   const server = createServer(ctx, Object.assign({}, ...[companies, depts, devicesAndData, files, gitRoutes, accountsAndVercel].map((routes) => routes(ctx))));
 
   /** 이 팀원이 이 부서의 자료만 읽을 수 있는 토큰을 파일로 건넨다. */

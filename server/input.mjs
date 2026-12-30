@@ -43,7 +43,7 @@ export function folder(value, create = false) {
   return path.resolve(dir);
 }
 
-export const pickRole = ({ name, brief, engine, model, effort, speed, perm, enabled, cwd, browser }) => ({ name, brief, engine, model, effort, speed, perm, enabled, cwd, browser });
+export const pickRole = ({ name, brief, engine, model, effort, speed, perm, enabled, cwd, browser, skills }) => ({ name, brief, engine, model, effort, speed, perm, enabled, cwd, browser, skills });
 
 export function rolesFrom(input, whole = true) {
   if (!Array.isArray(input) || input.length > 20) throw bad('팀 구성이 올바르지 않습니다.');
@@ -67,6 +67,7 @@ export function rolesFrom(input, whole = true) {
       perm: PERMS[r.perm] ? r.perm : 'edit',
       enabled: kind === 'master' || r.enabled !== false,
       cwd: r.cwd && !r.paneId ? folder(r.cwd) : null, // 비어 있으면 부서 폴더
+      skills: Array.isArray(r.skills) ? r.skills.filter((s) => typeof s === 'string').slice(0, 2000) : null, // 비어 있으면 부서에서 켠 스킬 모두
       sessionId: null, turns: 0,
     };
   });

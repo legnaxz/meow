@@ -116,6 +116,49 @@ label > select { display: block; margin-top: 6px; font-weight: 400; max-width: 1
 .tree .dir { font-weight: 600; }
 .tree i { flex: none; margin-left: auto; width: 6px; height: 6px; border-radius: 50%; }
 
+/* 사장실 */
+.to-office { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; margin: 0 8px 8px; padding: 8px 12px; border: 0; background: none; text-align: left; }
+.to-office b { font-weight: 550; }
+.to-office strong { color: var(--ask); font-size: var(--t2); }
+.to-office:hover, .to-office.on { background: var(--soft); }
+.to-office.on b { font-weight: 700; }
+.where { display: flex; align-items: center; height: 100%; padding: 0 28px; }
+.office { grid-column: 1 / -1; min-height: 0; overflow: auto; padding: 48px 24px 64px; }
+.office .inner { max-width: 760px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; }
+.office .inner > section:empty { display: none; }
+.office h1 { margin-bottom: -16px; }
+.office h2 { font-size: var(--t3); font-weight: 650; padding-bottom: 8px; }
+.office .composer { display: block; position: relative; bottom: auto; margin: 0 0 8px; box-shadow: none; }
+.office .composer select { min-width: 0; max-width: 45%; }
+.office .composer select:first-child { margin-right: 0; }
+.start > p:not(.hint) { margin-bottom: 16px; }
+.asked-by + .asked-by { margin-top: 20px; }
+.asked-by > .link { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; white-space: normal; text-align: left; color: var(--fg); }
+.job-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 44px; gap: 0 12px; align-items: baseline; width: 100%; padding: 10px 4px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; text-align: left; }
+.job-row:hover { background: var(--soft); }
+.job-row b { font-weight: 550; overflow: hidden; text-overflow: ellipsis; }
+.job-row small, .job-row p { grid-column: 1; grid-row: 2; }
+.job-row p { grid-row: 3; font-size: var(--t2); white-space: normal; }
+.job-row em { font-weight: 600; color: var(--tone); }
+.job-row time { font-size: var(--t2); color: var(--mute); text-align: right; font-variant-numeric: tabular-nums; }
+.stopped { display: flex; gap: 12px; align-items: center; border-top: 1px solid var(--line); }
+.stopped .job-row { border: 0; grid-template-columns: minmax(0, 1fr); }
+.stopped > button:last-child { flex: none; }
+@media (max-width: 1080px) {
+  .to-office { margin: 0 4px 0 0; min-height: 44px; }
+  .where { padding: 0 16px; }
+  .office { flex: 1 0 auto; padding: 24px 16px 40px; }
+}
+@media (max-width: 520px) { .office .composer select { flex: 1 1 0; max-width: none; padding-inline: 8px; } }
+.pbody .check + .check { margin-top: 8px; }
+.pbody .check + .hint { margin: 8px 0 12px; }
+/* 혼자 하는 작업에는 현황판과 조직도가 없다. */
+.stage.solo .plan { display: none; }
+.stage.solo > * { width: 100%; max-width: 920px; margin-inline: auto; }
+.stage.solo .work { grid-template-columns: minmax(0, 1fr); }
+.say .files { margin-top: 16px; }
+.sent .doing { display: block; margin-top: 4px; }
+
 @media (max-width: 1600px) { body { --col: 188px; } .stage { padding: 20px 20px 0; } }
 
 /* 부서 화면. 넓으면 보고와 질문이 왼쪽 넓은 칸, 현황과 조직도가 오른쪽 칸이고, 좁으면 그 순서로 쌓는다. */

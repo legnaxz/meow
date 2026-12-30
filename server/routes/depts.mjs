@@ -1,19 +1,25 @@
 // 부서, 지시, 하네스, 팀원
-import fs from 'node:fs';
-import path from 'node:path';
 import { applyMode, bad, choicesFrom, folder, pickRole, plainErrors, rolesFrom, rulesFrom, text } from '../input.mjs';
 import { askOf, master } from '../orchestrator.mjs';
 import { ROLE_PRESETS } from '../roles.mjs';
 import { newId } from '../store.mjs';
-import { sessionOf, takeSession, viewOf } from '../works.mjs';
+import { leadOf, sessionOf, takeSession, viewOf } from '../works.mjs';
 import { repoChoice, vercelChoice } from './accounts.mjs';
 
 export default (ctx) => {
-  const { config, store, herdr, orchestrator, data, sync, broadcast, companyOf, deptOf, workIn, cwdOf, rootsOf, git, vercel, accounts } = ctx;
+  const { config, store, herdr, orchestrator, data, sync, broadcast, companyOf, deptOf, workIn, cwdOf, rootsOf, dropDept, git, vercel, accounts } = ctx;
 
   // 이름을 비워 두면 목표의 첫 줄에서 딴다.
   const nameFrom = (goal) => goal.split('\n')[0].replace(/[.!?\s]+$/, '').slice(0, 24).trim() || '새 부서';
   const ownFolder = (role, base) => { if (role.cwd === base) role.cwd = null; };
+
+  /** 혼자 맡을 팀원. PL/PM은 직접 만들지 않으므로 고를 수 없다. */
+  const soloFrom = (dept, id) => {
+    if (!id) { if (dept.office) throw bad('팀이 없는 곳입니다.'); return null; }
+    const role = dept.roles.find((r) => r.id === id && r.kind !== 'master');
+    if (!role?.enabled) throw bad('혼자 맡을 팀원을 찾지 못했습니다.');
+    return role.id;
+  };
 
   return {
     'POST /api/depts': async (_, body) => {
@@ -66,17 +72,11 @@ export default (ctx) => {
       return { ...viewOf(dept, work, { askOf, busy: (r) => orchestrator.isRunning(dept, work, r) }), data: data.of(dept), cwd: cwdOf(dept), roots: rootsOf(dept), openSessions: sync.openSessions(sync.allPanes().filter((p) => p.tabId === dept.herdrTabId)) };
     },
 
-    'POST /api/depts/:id/works': ({ id }, body) => ({ id: orchestrator.startWork(deptOf(id), text(body.text, '할 일', 50000)).id }),
+    'POST /api/depts/:id/works': ({ id }, body) => ({ id: orchestrator.startWork(deptOf(id), text(body.text, '할 일', 50000), soloFrom(deptOf(id), body.solo)).id }),
+    'POST /api/depts/:id/works/:work/mode': ({ id, work }, body) => plainErrors(() => orchestrator.setMode(deptOf(id), workIn(deptOf(id), work), soloFrom(deptOf(id), body.solo))),
     'DELETE /api/depts/:id/works/:work': ({ id, work }) => plainErrors(() => orchestrator.removeWork(deptOf(id), workIn(deptOf(id), work))),
 
-    'DELETE /api/depts/:id': async ({ id }) => {
-      const dept = deptOf(id);
-      for (const work of dept.works) { work.paused = true; orchestrator.interrupt(dept, work, 'cancel'); }
-      store.removeDept(id);
-      fs.rmSync(path.join(config.stateDir, 'plugins', id), { recursive: true, force: true });
-      for (const role of dept.roles) fs.rmSync(path.join(config.stateDir, 'data-keys', `${id}-${role.id}.json`), { force: true });
-      broadcast({ type: 'state' });
-    },
+    'DELETE /api/depts/:id': ({ id }) => { dropDept(deptOf(id)); broadcast({ type: 'state' }); },
 
     'POST /api/depts/:id/command': ({ id }, body) => {
       const dept = deptOf(id);
@@ -85,13 +85,17 @@ export default (ctx) => {
       if (body.to && !role) throw bad('팀원을 찾지 못했습니다.');
       if (role && !role.enabled) throw bad('팀에서 빠져 있는 팀원입니다.');
       const work = workIn(dept, body.work);
-      return { id: (role && role.kind !== 'master' ? orchestrator.direct(dept, work, role, words) : orchestrator.command(dept, work, words)).id };
+      const lead = leadOf(dept, work);
+      const other = role && role.kind !== 'master' && role !== lead;
+      if (!other && !lead.enabled) throw bad(`${lead.name}은(는) 팀에서 빠져 있습니다. 세션에서 다시 넣거나 진행 방식을 바꿔 주세요.`);
+      return { id: (other ? orchestrator.direct(dept, work, role, words) : orchestrator.command(dept, work, words)).id };
     },
 
     // 기본 팀원 하나를 더하거나, 부서 탭의 터미널에 열려 있는 세션을 팀원으로 가져온다.
     'POST /api/depts/:id/roles': async ({ id }, body) => {
       const dept = deptOf(id);
       if (dept.roles.length >= 20) throw bad('팀원은 20명까지입니다.');
+      if (dept.office) throw bad('팀이 없는 곳입니다.');
       if (body.preset) {
         const preset = ROLE_PRESETS.find((r) => r.kind === body.preset && !r.required);
         if (!preset || dept.roles.some((r) => r.kind === preset.kind)) throw bad('더할 수 없는 팀원입니다.');

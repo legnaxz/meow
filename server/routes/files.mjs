@@ -3,10 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as folders from '../folders.mjs';
 import { absolute, bad, insideOf } from '../input.mjs';
-import { listSkills } from '../skills.mjs';
+import { skillUse } from '../skills.mjs';
 
 export default (ctx) => {
-  const { store, companyOf, deptOf, rootsOf } = ctx;
+  const { store, companyOf, deptOf, rootsOf, skillsFor } = ctx;
 
   return {
     'GET /api/folders': (_, __, query) => folders.browse(query.get('path') ? absolute(query.get('path')) : '', { hidden: query.has('hidden') }),
@@ -20,9 +20,11 @@ export default (ctx) => {
     },
 
     'GET /api/skills': (_, __, query) => {
-      const folders = query.get('dept') ? rootsOf(deptOf(query.get('dept'))) : [query.get('cwd') ? absolute(query.get('cwd')) : companyOf(query.get('company')).cwd, ...query.getAll('also').map(absolute)];
-      const all = new Map(folders.flatMap((cwd) => listSkills(cwd)).reverse().map((s) => [s.key, s])); // 이름이 같으면 부서 폴더의 것을 보여 준다
-      return [...all.values()].sort((a, b) => a.name.localeCompare(b.name)).map(({ key, name, description, sourceLabel, defaultOn }) => ({ key, name, description, sourceLabel, defaultOn }));
+      const dept = query.get('dept') ? deptOf(query.get('dept')) : null;
+      const use = dept ? skillUse(dept) : {};
+      const folders = dept ? rootsOf(dept) : [query.get('cwd') ? absolute(query.get('cwd')) : companyOf(query.get('company')).cwd, ...query.getAll('also').map(absolute)];
+      const all = new Map(folders.flatMap((cwd) => skillsFor(cwd)).reverse().map((s) => [s.key, s])); // 이름이 같으면 부서 폴더의 것을 보여 준다
+      return [...all.values()].sort((a, b) => a.name.localeCompare(b.name)).map(({ key, name, description, sourceLabel, defaultOn }) => ({ key, name, description, sourceLabel, defaultOn, used: use[key] }));
     },
 
     'GET /api/depts/:id/files': ({ id }, _, query) => {
