@@ -279,7 +279,8 @@ export class Archives {
       const made = [];
       for (const tab of usable) {
         const notes = [];
-        const deptId = tab.dept && (this.store.depts.has(tab.dept.id) ? newId('dept') : tab.dept.id);
+        const office = tab.dept?.office && this.store.deptsOf(company.id).find((d) => sameOffice(d, tab.dept, (d.cwd || company.cwd) === tab.cwd)); // 이미 있으면 그쪽에 합친다
+        const deptId = office ? office.id : tab.dept && (this.store.depts.has(tab.dept.id) ? newId('dept') : tab.dept.id);
         try {
           const states = report.find((r) => r.id === tab.id).sessions;
           for (const s of states) {
@@ -289,7 +290,7 @@ export class Archives {
           }
           const lost = new Set(states.filter((s) => s.state === 'lost').map((s) => s.id));
           let place = null;
-          if (company.herdrId) {
+          if (company.herdrId && !tab.dept?.office) {
             place = root || await this.herdr.createTab(company.herdrId, tab.name, tab.panes[0]?.cwd && isDir(tab.panes[0].cwd) ? tab.panes[0].cwd : tab.cwd);
             this.restoredTabs.add(place.tabId);
             if (root) { await this.herdr.renameTab(root.tabId, tab.name); root = null; }
@@ -298,8 +299,8 @@ export class Archives {
           if (tab.dept) {
             const dept = { ...tab.dept, id: deptId, companyId: company.id, cwd: tab.cwd === company.cwd ? null : tab.cwd, herdrTabId: place?.tabId || null };
             for (const { session } of talksOf(dept)) if (lost.has(session.sessionId)) session.sessionId = null;
-            this.store.depts.set(dept.id, dept);
-            this.orchestrator.touch(dept);
+            if (office) mergeOffice(office, dept); else this.store.depts.set(dept.id, dept);
+            this.orchestrator.touch(office || dept);
             this.store.flush(dept.id);
           }
           made.push({ tab, place, paneIds, deptId, lost, notes });
@@ -417,4 +418,11 @@ async function compare(f, good) {
   const same = (await fingerprint(f.path, f.size)).digest === f.digest;
   if (!same) return f.path.endsWith('.jsonl') ? 'changed' : 'newer';
   return now === f.size ? 'ok' : 'newer';
+}
+
+/** 바로 시킨 일은 회사마다 한 곳에 모은다. 하네스와 담당 설정은 이미 있던 쪽을 따르고, 겹치지 않는 담당만 더한다. */
+const sameOffice = (into, from, sameFolder) => into.office && sameFolder && from.roles.every((r) => into.roles.every((x) => x.id !== r.id || (x.engine === r.engine && (x.cwd || null) === (r.cwd || null)))); // 폴더나 CLI가 다르면 대화를 이어 갈 수 없다
+function mergeOffice(into, from) {
+  for (const role of from.roles) if (!into.roles.some((r) => r.id === role.id)) into.roles.push(role);
+  into.works = [...from.works.filter((w) => !into.works.some((x) => x.id === w.id)), ...into.works].sort((a, b) => a.createdAt - b.createdAt);
 }

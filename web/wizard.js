@@ -279,7 +279,7 @@ export function skillPicker(skills, choices, changed = () => {}) {
   const draw = () => {
     list.replaceChildren(...shown().map((s) => h('label.skill',
       h('input', { type: 'checkbox', checked: isOn(s), onchange: (e) => { set(s, e.target.checked); changed(); tally(); } }),
-      h('span', h('b', s.name), h('small', s.sourceLabel), h('p', s.description)))));
+      h('span', h('b', s.name), h('small', s.sourceLabel), s.note && h('small', s.note), h('p', s.description)))));
     tally();
   };
   const all = (on) => () => { shown().forEach((s) => set(s, on)); changed(); draw(); };

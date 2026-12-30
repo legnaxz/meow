@@ -14,7 +14,7 @@ export function newWork(input = {}) {
   const now = Date.now();
   return {
     id: newId('w'), createdAt: now, at: now, title: '새 작업', prompts: [], seq: 0, directSeq: 0, round: 0, paused: false, pauseReason: '', masterStatus: 'idle',
-    ask: null, project: null, deliverables: [], limits: { rounds: 12 }, sessions: {}, usage: { input: 0, cached: 0, output: 0 }, ...input,
+    ask: null, project: null, deliverables: [], solo: null, limits: { rounds: 12 }, sessions: {}, usage: { input: 0, cached: 0, output: 0 }, ...input,
   };
 }
 
@@ -44,6 +44,9 @@ export function workOf(dept, id) {
   return dept.works.reduce((a, b) => (b.at >= a.at ? b : a));
 }
 
+/** 사장이 이 작업에서 이야기하는 상대. 혼자 하는 작업이면 그 팀원, 아니면 PL/PM이다. */
+export const leadOf = (dept, work) => dept.roles.find((r) => (work.solo ? r.id === work.solo : r.kind === 'master'));
+
 export function statusOf(work) {
   if (work.paused) return 'paused';
   if (work.prompts.some((p) => LIVE.has(p.status))) return 'running';
@@ -62,7 +65,7 @@ export function deptStatus(dept) {
 export function viewOf(dept, work, { askOf, busy }) {
   const { sessions, id, title, ...rest } = work;
   return {
-    ...dept, ...rest, createdAt: dept.createdAt, work: id, title, status: statusOf(work), ask: askOf(work),
+    ...dept, ...rest, createdAt: dept.createdAt, work: id, title, status: statusOf(work), ask: askOf(work), lead: leadOf(dept, work).id,
     ended: dept.works.reduce((n, w) => n + w.prompts.filter((p) => p.endedAt).length, 0),
     works: dept.works.map((w) => ({ id: w.id, title: w.title, status: statusOf(w), asking: Boolean(askOf(w)) && !w.paused })),
     roles: dept.roles.map((r) => ({ sessionId: null, turns: 0, ...r, ...sessions[r.id], busy: busy(r) })),

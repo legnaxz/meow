@@ -15,6 +15,9 @@ export const ROLE_PRESETS = [
   { kind: 'builder', name: '빌더', perm: 'exec', brief: '코드를 합쳐 빌드, 테스트, 실행까지 확인하고 문제를 구체적으로 보고한다. 배포는 사장이 지시했을 때만 한다.' },
 ];
 
+/** 팀 없이 사장이 바로 시키는 일을 맡는 세션. CLI마다 하나씩, 처음 시킬 때 생긴다. */
+export const SOLO = { kind: 'solo', perm: 'edit', brief: '사장이 바로 시킨 일을 혼자 끝까지 한다.' };
+
 export const PERMS = { read: '읽기만', edit: '파일 수정', exec: '파일 수정과 명령 실행' };
 
 export const RULE_PRESETS = [

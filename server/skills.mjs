@@ -82,6 +82,28 @@ function installedPlugins(home, cwd) {
   return plugins;
 }
 
+/** Claude Code에 원래 들어 있는 스킬. 파일이 없어 세션이 알려 준 이름으로만 안다. */
+export const withBuiltin = (skills, names = []) => [...skills, ...names.filter((n) => !skills.some((s) => s.key === n)).map((name) => ({ name, key: name, description: '', path: null, source: 'builtin', sourceLabel: 'Claude Code 기본', native: ['claude'], defaultOn: true }))];
+
+/** 부서의 선택을 팀원 한 명의 선택으로 좁힌다. 부서에서 끈 스킬은 팀원이 골라도 켜지지 않는다. */
+export const choicesFor = (skills, choices = {}, only = null) => (only ? Object.fromEntries(skills.map((s) => [s.key, isOn(s, choices) && only.includes(s.key)])) : choices);
+
+/** 세션 기록 한 줄에서 쓴 스킬의 이름을 찾는다. Claude는 이름으로 부르고 Codex와 agy는 SKILL.md를 읽는다. */
+export function usedSkill(line) {
+  if (line.kind !== 'used-skill') return null;
+  return /([^/\s'"]+)\/SKILL\.md/.exec(line.text)?.[1] || /^Skill \/?(\S+)/.exec(line.text)?.[1]?.replace(/^company:/, '') || null;
+}
+
+/** 이 부서의 팀원이 스킬을 쓴 횟수. 스킬 이름 → 팀원 → 횟수. */
+export function skillUse(dept) {
+  const use = {};
+  for (const work of dept.works) for (const p of work.prompts) for (const line of p.log) {
+    const name = usedSkill(line);
+    if (name) { use[name] ||= {}; use[name][p.to] = (use[name][p.to] || 0) + 1; }
+  }
+  return use;
+}
+
 export const isOn = (skill, choices = {}) => choices[skill.key] ?? skill.defaultOn;
 
 /** 탭의 스킬 선택을 Claude Code 실행 인자로 바꾼다. 재시작 없이 다음 턴의 프로세스부터 바로 먹는다. */
@@ -110,6 +132,6 @@ export function pathSkillSetup(engine, skills, choices) {
   const own = (s) => s.native.includes(engine);
   return {
     blocked: skills.filter((s) => own(s) && !isOn(s, choices)),
-    extra: skills.filter((s) => !own(s) && isOn(s, choices)),
+    extra: skills.filter((s) => s.path && !own(s) && isOn(s, choices)),
   };
 }

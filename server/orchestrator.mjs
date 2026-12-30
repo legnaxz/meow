@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { newId } from './store.mjs';
-import { deptStatus, newWork, sessionOf, statusOf, takeSession, titleOf } from './works.mjs';
-import { guessQuestions, parseMaster, rulesText, systemPrompt } from './harness.mjs';
+import { deptStatus, leadOf, newWork, sessionOf, statusOf, takeSession, titleOf } from './works.mjs';
+import { guessQuestions, parseMaster, parseSolo, rulesText, systemPrompt } from './harness.mjs';
 import { listSkills } from './skills.mjs';
 
 const MAX_LOG = 300;
@@ -44,7 +44,8 @@ export class Orchestrator {
       id: newId('dept'), createdAt: now, history: [], herdrTabId: null, ...input,
       harness: { version: 1, at: now, rules: [], skills: {}, ...input.harness },
     };
-    dept.works = [newWork({ title: titleOf(dept.goal), sessions: Object.fromEntries(dept.roles.map((r) => [r.id, takeSession(r)])) })];
+    // 바로 시킨 일을 담는 부서는 첫 일을 받으면서 작업이 생긴다.
+    dept.works = dept.office ? [] : [newWork({ title: titleOf(dept.goal), sessions: Object.fromEntries(dept.roles.map((r) => [r.id, takeSession(r)])) })];
     this.snapshotHarness(dept, '처음 세팅');
     this.store.depts.set(dept.id, dept);
     this.touch(dept);
@@ -66,11 +67,20 @@ export class Orchestrator {
   // ── 사장이 하는 일 ─────────────────────────────
 
   /** 새 부탁을 새 작업으로 받는다. 다른 작업의 대화와 섞이지 않는다. */
-  startWork(dept, text) {
-    const work = newWork({ title: titleOf(text) });
+  startWork(dept, text, solo = null) {
+    const work = newWork({ title: titleOf(text), solo });
     dept.works.push(work);
     this.command(dept, work, text);
     return work;
+  }
+
+  /** 진행 방식을 바꾼다. 새로 맡는 쪽은 새 대화로 시작하고, 지금까지의 진행을 요약해 받는다. */
+  setMode(dept, work, solo) {
+    if (statusOf(work) === 'running' || this.isRunning(dept, work)) throw new Error('진행 중인 작업입니다. 멈춘 뒤에 바꿔 주세요.');
+    if (work.prompts.some((p) => LIVE.has(p.status))) throw new Error('아직 끝나지 않은 일이 있습니다. 끝나거나 취소한 뒤에 바꿔 주세요.');
+    work.solo = solo;
+    sessionOf(work, leadOf(dept, work).id).sessionId = null;
+    this.touch(dept);
   }
 
   removeWork(dept, work) {
@@ -81,7 +91,7 @@ export class Orchestrator {
   }
 
   command(dept, work, text) {
-    const prompt = this.add(work, { kind: 'order', from: 'boss', to: master(dept).id, title: titleOf(text), text });
+    const prompt = this.add(work, { kind: 'order', from: 'boss', to: leadOf(dept, work).id, title: titleOf(text), text });
     work.ask = null;
     this.resume(dept, work);
     return prompt;
@@ -180,14 +190,15 @@ if (apply === 'restart') for (const work of dept.works) for (const session of Ob
   pump(dept, work) {
     if (this.closing || work.paused || this.frozen.has(dept.id) || !this.store.depts.has(dept.id)) return this.touch(dept);
     this.settleBlocked(work);
-    const lead = master(dept);
+    const lead = leadOf(dept, work);
     const tasks = work.prompts.filter((p) => p.kind === 'task');
     if (!this.running.has(keyOf(dept, work, lead.id))) {
       const orders = work.prompts.filter((p) => p.kind === 'order' && p.status === 'queued');
       const reports = tasks.filter((p) => !LIVE.has(p.status) && !p.reported);
       const busy = tasks.some((p) => LIVE.has(p.status) && !p.direct);
       // 직접 시킨 일의 보고만으로는 PL/PM을 깨우지 않는다.
-      if (orders.length || (reports.some((p) => !p.direct) && !busy)) {
+      if (work.solo) { if (orders.length) this.soloTurn(dept, work, lead, orders, reports); }
+      else if (orders.length || (reports.some((p) => !p.direct) && !busy)) {
         if (work.round >= work.limits.rounds) {
           work.paused = true;
           work.pauseReason = `지시 없이 ${work.limits.rounds}번 연속으로 진행해 멈췄습니다.`;
@@ -242,7 +253,7 @@ if (apply === 'restart') for (const work of dept.works) for (const session of Ob
     const running = work.prompts.filter((p) => p.kind === 'task' && LIVE.has(p.status));
     const parts = [];
     const fresh = !sessionOf(work, lead.id).sessionId;
-    if (fresh) parts.push(digest(dept, work, reports));
+    if (fresh) parts.push(digest(dept, work, reports, lead));
     parts.push(boardText(work, fresh), othersText(dept, work, fresh));
     for (const o of orders) parts.push(`[사장의 지시]\n${o.text}`);
     for (const r of reports) parts.push(reportText(dept, r));
@@ -272,6 +283,30 @@ if (apply === 'restart') for (const work of dept.works) for (const session of Ob
     for (const p of prompts) Object.assign(p, { status: 'done', endedAt: Date.now(), result: p === main ? plan.say : '', error: undefined });
     for (const r of reports) r.reported = true;
     this.applyPlan(dept, work, plan, main);
+    this.pump(dept, work);
+  }
+
+  /** 혼자 하는 작업의 한 턴. 답이 그대로 사장에게 간다. */
+  async soloTurn(dept, work, lead, orders, reports) {
+    const main = orders[0];
+    const parts = [othersText(dept, work, false), ...reports.map((r) => reportText(dept, r)), ...orders.map((o) => `[사장의 지시]\n${o.text}`)];
+    if (!sessionOf(work, lead.id).sessionId) parts.unshift(digest(dept, work, reports, lead));
+    else if (main.cut) parts.unshift('[이어서] 하던 일이 중간에 끊겼다. 이미 한 부분을 확인하고 남은 일을 끝내라.');
+    const outcome = await this.turn(dept, work, lead, orders, parts.filter(Boolean).join('\n\n'));
+    if (outcome.stopped) return this.pump(dept, work);
+    if (!outcome.ok) {
+      for (const o of orders) Object.assign(o, { status: 'queued', error: outcome.error });
+      work.paused = true;
+      work.pauseReason = `${lead.name}의 답을 받지 못했습니다: ${outcome.error}`;
+      return this.touch(dept);
+    }
+    const { say, questions } = parseSolo(outcome.text || '');
+    work.masterStatus = questions.length ? 'ask' : 'done';
+    for (const o of orders) Object.assign(o, { status: 'done', endedAt: Date.now(), result: o === main ? say : '', error: undefined });
+    main.outcome = work.masterStatus;
+    work.ask = questions.length ? { id: main.id, questions } : null;
+    for (const r of reports) r.reported = true;
+    for (const file of main.files) if (!work.deliverables.includes(file)) work.deliverables.push(file);
     this.pump(dept, work);
   }
 
@@ -318,7 +353,7 @@ if (apply === 'restart') for (const work of dept.works) for (const session of Ob
     const base = dept.cwd || company.cwd;
     const cwd = role.cwd || base;
     const session = sessionOf(work, role.id);
-    const slot = { handle: null, why: null, lead: role.kind === 'master' };
+    const slot = { handle: null, why: null, lead: role.id === leadOf(dept, work).id };
     this.running.set(keyOf(dept, work, role.id), slot);
     let result;
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -364,7 +399,10 @@ if (apply === 'restart') for (const work of dept.works) for (const session of Ob
       if (slot.why) return; // 재시작으로 버린 세션이 되살아나지 않게
       session.sessionId = event.id;
       if (event.model) session.activeModel = event.model;
-      if (event.skills) session.loadedSkills = event.skills;
+      if (event.skills) {
+        session.loadedSkills = event.skills;
+        this.engines.learn?.(event.skills, this.skillsFor(cwd).map((s) => s.key));
+      }
       for (const p of prompts) p.sessionId = event.id;
     }
     if (event.type === 'activity') {
@@ -431,12 +469,12 @@ function boardText(work, fresh) {
   return ['[현황판]', stale, JSON.stringify({ now, done_when: doneWhen, steps, risks })].filter(Boolean).join('\n');
 }
 
-/** 새 세션으로 시작한 PL/PM에게 지금까지의 진행을 요약해 준다. */
-function digest(dept, work, skip) {
+/** 새 세션으로 시작한 PL/PM이나 혼자 맡은 팀원에게 지금까지의 진행을 요약해 준다. */
+function digest(dept, work, skip, lead) {
   const past = work.prompts.filter((p) => (p.kind === 'task' || p.kind === 'order') && !LIVE.has(p.status) && !skip.includes(p)).slice(-12);
   if (!past.length) return '';
   return `[지금까지의 진행]\n${past.map((p) => (p.kind === 'order'
-    ? `- 사장의 지시: ${p.text.slice(0, 400)}${p.result ? `\n  네 답: ${p.result.slice(0, 300)}` : ''}`
+    ? `- 사장의 지시: ${p.text.slice(0, 400)}${p.result ? `\n  ${p.to === lead.id ? '네' : `${nameOf(dept, p.to)}의`} 답: ${p.result.slice(0, 300)}` : ''}`
     : `- ${p.no} ${nameOf(dept, p.to)} (${p.status}): ${p.title}. ${(p.result || p.error || '').slice(0, 400)}`)).join('\n')}`;
 }
 

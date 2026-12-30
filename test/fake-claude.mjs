@@ -21,7 +21,7 @@ if (process.env.CLAUDE_CONFIG_DIR) {
   fs.mkdirSync(dir, { recursive: true });
   fs.appendFileSync(`${dir}/${session}.jsonl`, `${JSON.stringify({ sessionId: session, input: input.slice(0, 80) })}\n`);
 }
-out({ type: 'system', subtype: 'init', session_id: session, model: 'fake', skills: [] });
+out({ type: 'system', subtype: 'init', session_id: session, model: 'fake', skills: ['code-review', 'alpha'].filter((s) => JSON.parse(arg('--settings') || '{}').skillOverrides?.[s] !== 'off') });
 const say = (text) => out({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
 const tool = (name, input_) => out({ type: 'assistant', message: { content: [{ type: 'tool_use', name, input: input_ }] } });
 const block = (value) => `\`\`\`json\n${JSON.stringify(value)}\n\`\`\``;
@@ -52,6 +52,11 @@ if (isMaster) {
       ],
     });
   } else text = block({ say: '첫 화면이 완성되었습니다. **index.html**을 열어 확인해 주세요.', status: 'done', tasks: [], deliverables: ['index.html'], project: { now: '첫 화면을 만들고 실행까지 확인했습니다.', steps: board.steps.map((x) => ({ ...x, state: 'done' })), risks: [] } });
+} else if (system.includes('팀 없이 혼자 끝까지')) {
+  await wait(delay);
+  tool('Skill', { skill: 'code-review' });
+  if (input.includes('혼자실패')) { out({ type: 'result', is_error: true, result: '일부러 실패' }); process.exit(1); }
+  text = input.includes('질문해') ? `두 가지 방법이 있습니다.\n\n\`\`\`questions\n${JSON.stringify([{ question: '어느 쪽으로 할까요?', options: ['짧게', '길게'] }])}\n\`\`\`` : '`git stash`는 아직 커밋하지 않은 변경을 잠시 치워 둡니다. 다시 꺼내려면 `git stash pop`을 씁니다.';
 } else {
   tool('Skill', { skill: 'alpha' });
   await wait(delay);

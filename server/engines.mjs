@@ -4,7 +4,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { secretFiles } from './config.mjs';
-import { claudeSkillSetup, pathSkillSetup } from './skills.mjs';
+import { readJson, writeJson } from './store.mjs';
+import { choicesFor, claudeSkillSetup, pathSkillSetup } from './skills.mjs';
 import { BROWSER, READ_TOOL, browserServer, canBrowse, parseProfiles } from './aside.mjs';
 
 const DATA = 'meow_data';
@@ -15,6 +16,7 @@ const WEB_TOOLS = ['WebSearch', 'WebFetch'];
 export class Engines {
   constructor({ PATH, stateDir }) {
     this.stateDir = stateDir;
+    this.builtin = readJson(path.join(stateDir, 'claude-skills.json'), []);
     this.env = cleanEnv({ ...process.env, PATH });
     this.found = {};
     this.models = {};
@@ -72,6 +74,14 @@ export class Engines {
     });
   }
 
+  /** 세션이 알려 준 스킬 중 파일로 찾지 못한 것은 Claude Code에 원래 든 것이다. 끄면 알려 주지 않으므로 한 번 본 이름은 남긴다. */
+  learn(names, known) {
+    const fresh = names.filter((n) => typeof n === 'string' && !n.includes(':') && !known.includes(n) && !this.builtin.includes(n));
+    if (!fresh.length) return;
+    this.builtin.push(...fresh);
+    writeJson(path.join(this.stateDir, 'claude-skills.json'), this.builtin);
+  }
+
   /** 턴 하나를 실행한다. onEvent는 session, activity, file, usage 이벤트를 받는다. */
   run({ dept, work, role, cwd, text, skills, buildSystem, dataServer, sources, onEvent }) {
     const engine = this.found[role.engine];
@@ -85,7 +95,7 @@ export class Engines {
 }
 
 export function claudePlan({ dept, role, text, skills, buildSystem, help, pluginDir, asideBin, dataServer, secrets = [] }) {
-  const setup = claudeSkillSetup(skills, dept.harness.skills, pluginDir);
+  const setup = claudeSkillSetup(skills, choicesFor(skills, dept.harness.skills, role.skills), pluginDir);
   const args = ['-p', '--output-format', 'stream-json', '--verbose'];
   // 새 세션 번호는 직접 정한다. 환경에 다른 세션 정보가 남아 있어도 팀원끼리 섞이지 않는다.
   args.push(...(role.sessionId ? ['--resume', role.sessionId] : ['--session-id', crypto.randomUUID()]));
@@ -114,7 +124,7 @@ export function claudePlan({ dept, role, text, skills, buildSystem, help, plugin
 }
 
 export function codexPlan({ dept, role, cwd, text, skills, buildSystem, asideBin, dataServer }) {
-  const setup = pathSkillSetup('codex', skills, dept.harness.skills);
+  const setup = pathSkillSetup('codex', skills, choicesFor(skills, dept.harness.skills, role.skills));
   const sandbox = role.perm === 'read' ? 'read-only' : 'workspace-write';
   const args = ['exec'];
   if (role.sessionId) args.push('resume');
@@ -135,7 +145,7 @@ export function codexPlan({ dept, role, cwd, text, skills, buildSystem, asideBin
 
 /** agy: 지시는 표준 입력의 stream-json으로 보낸다. 명령줄 길이 제한이 없고 프로세스 목록에도 남지 않는다. */
 export function agyPlan({ dept, role, cwd, text, skills, buildSystem, sources = [], secrets = [], home = os.homedir() }) {
-  const setup = pathSkillSetup('agy', skills, dept.harness.skills);
+  const setup = pathSkillSetup('agy', skills, choicesFor(skills, dept.harness.skills, role.skills));
   // --settings의 permissions는 사용자가 저장한 전역 규칙을 통째로 대신하므로, 막아 둔 규칙은 옮겨 담는다.
   const saved = readAgyPermissions(home);
   const permissions = { allow: [], ask: saved.ask, deny: [...saved.deny, ...setup.blocked.map((s) => `read_file(${s.path})`), ...secrets.map((f) => `read_file(${f.replace(/\/\*\*$/, '')})`)] };
@@ -319,7 +329,7 @@ export function parseCodex(event, state, onEvent) {
       state.text = item.text;
       onEvent({ type: 'activity', kind: 'text', text: item.text });
     }
-    if (item.type === 'command_execution' && !ended) onEvent({ type: 'activity', kind: 'tool', text: `명령 ${item.command}` });
+    if (item.type === 'command_execution' && !ended) onEvent({ type: 'activity', kind: /\/SKILL\.md/.test(item.command) ? 'used-skill' : 'tool', text: `명령 ${item.command}` });
     if (item.type === 'mcp_tool_call' && !ended) onEvent({ type: 'activity', kind: 'tool', text: `${item.server === BROWSER ? '브라우저' : item.server === DATA ? '자료' : item.tool} ${item.arguments?.url || item.arguments?.path || item.arguments?.query || ''}`.trim() });
     if (item.type === 'web_search' && ended) onEvent({ type: 'activity', kind: 'tool', text: `검색 ${item.query || ''}` });
     if (item.type === 'file_change' && ended) {
